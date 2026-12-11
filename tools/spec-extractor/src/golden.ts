@@ -23,11 +23,12 @@
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { createContext, runInContext, type Context } from "node:vm";
-import { ASSETS_DIR, MAPEAMENTO_FUNCOES, SPECS_DIR, VALIDADOR_URL } from "./config.js";
+import { ASSETS_DIR, MAPEAMENTO_FUNCOES, VALIDADOR_URL } from "./config.js";
 import { extractInlineScripts, extractScriptUrls } from "./downloader.js";
 import { lacunaConhecida } from "./golden-conhecidas.js";
 import type { DslRule } from "./rule-mapper.js";
 import { aplicarSpec, separarLinhas } from "./runner/index.js";
+import { carregarRegras } from "./spec-io.js";
 
 const CORPUS_DIR = new URL("../tests/fixtures/corpus/", import.meta.url).pathname;
 
@@ -133,11 +134,6 @@ export function validarComOficial(
   return mensagensDeErro(validar(separarLinhas(conteudo)));
 }
 
-function carregarSpec(layout: string): DslRule[] {
-  const caminho = join(SPECS_DIR, "layouts", `${layout}.json`);
-  return JSON.parse(readFileSync(caminho, "utf-8")).regras as DslRule[];
-}
-
 export function compararArquivo(
   contexto: Context,
   funcao: string,
@@ -204,7 +200,7 @@ export function rodarGolden(layout = "multipag"): ComparacaoGolden[] | null {
   const funcao = Object.entries(MAPEAMENTO_FUNCOES).find(([, l]) => l === layout)?.[0];
   if (!funcao) throw new Error(`Layout sem função de origem em MAPEAMENTO_FUNCOES: ${layout}`);
 
-  const regras = carregarSpec(layout);
+  const regras = carregarRegras(layout);
   const arquivos = readdirSync(CORPUS_DIR)
     .filter((nome) => nome.endsWith(".txt"))
     .sort();

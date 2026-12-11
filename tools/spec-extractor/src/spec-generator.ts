@@ -1,9 +1,9 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { LAYOUTS } from "./config.js";
 import { montarDivergencias } from "./divergencias.js";
 import type { CampoDominio } from "./dominio-mapper.js";
 import type { DslRule } from "./rule-mapper.js";
+import { escreverJson, metaDoLayout } from "./spec-io.js";
 
 const VALID_LAYOUT_KEY = /^[a-z0-9-]+$/;
 
@@ -11,12 +11,6 @@ function assertValidLayout(layout: string): void {
   if (!VALID_LAYOUT_KEY.test(layout)) {
     throw new Error(`Invalid layout key: ${layout}`);
   }
-}
-
-function tipoLayout(layout: string): "remessa" | "retorno" | "infra" {
-  const meta = LAYOUTS[layout as keyof typeof LAYOUTS];
-  if (!meta) throw new Error(`Unknown layout: ${layout}`);
-  return meta.tipo;
 }
 
 export interface LayoutEntry {
@@ -74,17 +68,17 @@ export function writeSpecs(
       assertValidLayout(layout);
 
       const campos = camposByLayout[layout] ?? [];
-      const tipo = tipoLayout(layout);
+      const meta = metaDoLayout(layout);
       const entry: LayoutEntry = {
         layout,
-        nome: LAYOUTS[layout as keyof typeof LAYOUTS].nome,
-        tipo,
-        tamanhos_linha: LAYOUTS[layout as keyof typeof LAYOUTS].tamanhos_linha,
+        nome: meta.nome,
+        tipo: meta.tipo,
+        tamanhos_linha: meta.tamanhos_linha,
         arquivo: join("layouts", `${layout}.json`),
         total_regras: rules.length,
         total_campos: campos.length,
         total_codigos: campos.reduce((soma, campo) => soma + campo.entradas.length, 0),
-        sub_layouts: subLayouts(layout, rules),
+        sub_layouts: subLayouts(rules),
       };
 
       const layoutSpec: LayoutSpec = {
@@ -96,34 +90,22 @@ export function writeSpecs(
         campos,
       };
 
-      writeFileSync(
-        join(specsDir, "layouts", `${layout}.json`),
-        JSON.stringify(layoutSpec, null, 2) + "\n",
-        "utf-8"
-      );
+      escreverJson(join(specsDir, "layouts", `${layout}.json`), layoutSpec);
 
       return entry;
     }),
   };
 
-  writeFileSync(
-    join(specsDir, "index.json"),
-    JSON.stringify(index, null, 2) + "\n",
-    "utf-8"
-  );
+  escreverJson(join(specsDir, "index.json"), index);
 
   // Só faz sentido quando há campo extraído: sem retorno no ciclo, não há o que
   // comparar com o manual.
   if (Object.keys(camposByLayout).length > 0) {
-    writeFileSync(
-      join(specsDir, "divergencias.json"),
-      JSON.stringify(montarDivergencias(camposByLayout), null, 2) + "\n",
-      "utf-8"
-    );
+    escreverJson(join(specsDir, "divergencias.json"), montarDivergencias(camposByLayout));
   }
 }
 
-function subLayouts(layout: string, rules: DslRule[]): { funcao: string; regras: number }[] {
+function subLayouts(rules: DslRule[]): { funcao: string; regras: number }[] {
   const grupos = new Map<string, number>();
   for (const r of rules) {
     grupos.set(r.funcao_origem, (grupos.get(r.funcao_origem) ?? 0) + 1);

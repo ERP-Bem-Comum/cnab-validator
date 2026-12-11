@@ -22,6 +22,7 @@ import { extractRulesFromFunction } from "./ast-walker.js";
 import { extrairTabelasDeDominio } from "./dominio-extractor.js";
 import { mapearCampos, type CampoDominio } from "./dominio-mapper.js";
 import { mapToDsl } from "./rule-mapper.js";
+import { escreverJson } from "./spec-io.js";
 import { writeSpecs } from "./spec-generator.js";
 
 /**
@@ -240,10 +241,7 @@ function writeBaseline(contents: string[], urls: string[]): string {
     sha256: hash.digest("hex"),
     fontes: urls,
   };
-  writeFileSync(
-    join(ASSETS_DIR, "baseline.json"),
-    JSON.stringify(baseline, null, 2) + "\n"
-  );
+  escreverJson(join(ASSETS_DIR, "baseline.json"), baseline);
   console.log(`Baseline SHA-256: ${baseline.sha256}`);
   return baseline.sha256;
 }
