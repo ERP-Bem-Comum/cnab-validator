@@ -42,6 +42,26 @@ function posicaoDoArquetipo(condicao: DslCondition): Posicao | null {
   }
 }
 
+/**
+ * Faixa invertida (`fim0 < inicio0`) é defeito do fonte ou da extração: avisa e
+ * troca os extremos, em vez de publicar uma posição que um motor leria de trás.
+ */
+function normalizarFaixa(faixa: Posicao, aviso: string, logger: Logger): Posicao {
+  if (faixa.fim0 >= faixa.inicio0) return faixa;
+  logger.warn(aviso);
+  return { inicio0: faixa.fim0, fim0: faixa.inicio0 };
+}
+
+/** Entrada de `posicoes` no spec. A ordem das chaves é a ordem do JSON publicado. */
+function posicaoPublicada(
+  alvo: string,
+  inicio0: number,
+  fim0: number,
+  colunas: [number, number]
+): DslRule["posicoes"][number] {
+  return { alvo, inicio0, fim0, colunas, tamanho: fim0 - inicio0 };
+}
+
 export function mapToDsl(
   raw: RawRule,
   layout: string,
@@ -88,38 +108,32 @@ export function mapToDsl(
   // (comprimento da linha, coerência entre linhas). Publicar uma posição inventada
   // faria um motor de validação ler a coluna errada.
   const semPosicao = faixasCompostas.length === 0 && !posicoesCondicao && !raw.colunas;
+  const origem = `[${layout}:${raw.funcao_origem}:${raw.linha_fonte}]`;
   if (faixasDoAlvo.length > 0) {
     inicio0 = Math.min(...faixasDoAlvo.map((f) => f.inicio0));
     fim0 = Math.max(...faixasDoAlvo.map((f) => f.fim0));
     colunas = [inicio0 + 1, fim0];
   } else if (posicoesCondicao) {
-    inicio0 = posicoesCondicao.inicio0;
-    fim0 = posicoesCondicao.fim0;
-
-    if (fim0 < inicio0) {
-      logger.warn(
-        `[${layout}:${raw.funcao_origem}:${raw.linha_fonte}] Posições invertidas na condição: ${condicaoPropria}`
-      );
-      const temp = inicio0;
-      inicio0 = fim0;
-      fim0 = temp;
-    }
-
+    ({ inicio0, fim0 } = normalizarFaixa(
+      posicoesCondicao,
+      `${origem} Posições invertidas na condição: ${condicaoPropria}`,
+      logger
+    ));
     colunas = [inicio0 + 1, fim0];
   } else {
     colunas = raw.colunas ?? [0, 0];
-    inicio0 = colunas[0] > 0 ? colunas[0] - 1 : 0;
-    fim0 = colunas[1] > 0 ? colunas[1] : inicio0 + 1;
-
-    if (fim0 < inicio0) {
-      logger.warn(
-        `[${layout}:${raw.funcao_origem}:${raw.linha_fonte}] Colunas invertidas: [${colunas[0]}, ${colunas[1]}]`
-      );
-      const temp = inicio0;
-      inicio0 = fim0;
-      fim0 = temp;
-    }
+    const inicioDaMensagem = colunas[0] > 0 ? colunas[0] - 1 : 0;
+    ({ inicio0, fim0 } = normalizarFaixa(
+      {
+        inicio0: inicioDaMensagem,
+        fim0: colunas[1] > 0 ? colunas[1] : inicioDaMensagem + 1,
+      },
+      `${origem} Colunas invertidas: [${colunas[0]}, ${colunas[1]}]`,
+      logger
+    ));
   }
+
+  const mensagemLimpa = raw.mensagem.replace(/<br>/g, "").trim();
 
   return {
     id: `${layout}:${raw.funcao_origem}:${raw.linha_fonte}`,
@@ -137,22 +151,10 @@ export function mapToDsl(
     posicoes: semPosicao
       ? []
       : faixasCompostas.length > 0
-        ? faixasCompostas.map((f) => ({
-            alvo: f.alvo,
-            inicio0: f.inicio0,
-            fim0: f.fim0,
-            colunas: [f.inicio0 + 1, f.fim0] as [number, number],
-            tamanho: f.fim0 - f.inicio0,
-          }))
-        : [
-            {
-              alvo,
-              inicio0,
-              fim0,
-              colunas,
-              tamanho: fim0 - inicio0,
-            },
-          ],
+        ? faixasCompostas.map((f) =>
+            posicaoPublicada(f.alvo, f.inicio0, f.fim0, [f.inicio0 + 1, f.fim0])
+          )
+        : [posicaoPublicada(alvo, inicio0, fim0, colunas)],
     condicao,
     condicao_original: raw.condicao_original,
     condicao_guarda: raw.condicao_guarda ?? null,
@@ -160,8 +162,8 @@ export function mapToDsl(
       raw.condicao_guarda,
       raw.ambiente_guarda
     ),
-    descricao: raw.mensagem.replace(/<br>/g, "").trim(),
-    mensagem: raw.mensagem.replace(/<br>/g, "").trim(),
+    descricao: mensagemLimpa,
+    mensagem: mensagemLimpa,
     natureza: "validacao-estrutural",
     severidade: "erro",
   };
