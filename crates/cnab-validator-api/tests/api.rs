@@ -280,3 +280,65 @@ async fn sem_detalhado_a_resposta_e_o_arquivo_cru() {
     let texto = corpo.as_str().expect("arquivo cru");
     assert!(texto.ends_with("\r\n"));
 }
+
+/// Bytes crus da resposta — o arquivo de retorno é latin-1, e ler como texto
+/// esconderia justamente o que este teste confere.
+async fn post_json_bytes(caminho: &str, corpo: serde_json::Value) -> (StatusCode, Vec<u8>) {
+    let app = cnab_validator_api::rotas(catalogo());
+    let resposta = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(caminho)
+                .header("content-type", "application/json")
+                .body(Body::from(serde_json::to_vec(&corpo).unwrap()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = resposta.status();
+    let bytes = axum::body::to_bytes(resposta.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (status, bytes.to_vec())
+}
+
+#[tokio::test]
+async fn acento_da_remessa_sai_em_latin1_sem_deslocar_o_retorno() {
+    // Um acento num campo copiado da remessa, no primeiro detalhe.
+    let mut linhas: Vec<String> = remessa_texto().split("\r\n").map(str::to_string).collect();
+    let mut detalhe: Vec<char> = linhas[2].chars().collect();
+    detalhe[50] = 'É';
+    linhas[2] = detalhe.into_iter().collect();
+    let remessa = linhas.join("\r\n");
+
+    let (status, bytes) = post_json_bytes(
+        "/retorno",
+        serde_json::json!({ "remessa": remessa, "cenario": { "padrao": ["00"] } }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Em UTF-8 o `É` ocuparia dois bytes e esta linha teria 241.
+    let registros: Vec<&[u8]> = bytes
+        .split(|b| *b == b'\n')
+        .filter(|l| !l.is_empty())
+        .collect();
+    assert!(
+        registros.iter().all(|l| l.len() == 241),
+        "240 posições + CR"
+    );
+    assert_eq!(registros[2][50], 0xC9, "o É em ISO-8859-1");
+}
+
+#[tokio::test]
+async fn remessa_com_caractere_fora_do_latin1_e_recusada() {
+    let remessa = remessa_texto().replacen(' ', "€", 1);
+    let (status, corpo) = post_json(
+        "/retorno",
+        serde_json::json!({ "remessa": remessa, "cenario": { "padrao": ["00"] } }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(corpo["erro"], "remessa_fora_do_latin1");
+}

@@ -19,6 +19,17 @@ pub fn decodificar(bytes: &[u8]) -> String {
     bytes.iter().map(|b| *b as char).collect()
 }
 
+/// O caminho de volta de [`decodificar`]: texto → bytes **ISO-8859-1**.
+///
+/// Sem isso o arquivo sai como a `String` é guardada, em UTF-8, e um acento
+/// copiado da remessa vira dois bytes — o mesmo deslocamento de colunas que
+/// `decodificar` evita na entrada, agora na saída. Devolve `None` quando há
+/// caractere fora do latin-1: ele não tem byte que o represente, e trocá-lo por
+/// outro escreveria no arquivo o que ninguém pediu.
+pub fn codificar(texto: &str) -> Option<Vec<u8>> {
+    texto.chars().map(|c| u8::try_from(c).ok()).collect()
+}
+
 /// Delimitador de linha encontrado no arquivo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]

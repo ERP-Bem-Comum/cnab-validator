@@ -213,6 +213,10 @@ async fn retorno(
         .layout(&parametros.layout)
         .ok_or_else(|| Erro::layout_desconhecido(&parametros.layout, &estado))?;
 
+    if arquivo::codificar(&pedido.remessa).is_none() {
+        return Err(Erro::fora_do_latin1());
+    }
+
     let linhas = separar_linhas(&pedido.remessa);
     let geracao = cnab_retorno::gerar(layout, &linhas, &pedido.cenario).map_err(Erro::geracao)?;
 
@@ -226,12 +230,16 @@ async fn retorno(
         .into_response());
     }
 
+    // A remessa já passou pela conferência acima, e o gerador só acrescenta
+    // códigos ASCII: chegar aqui fora do latin-1 seria defeito do gerador, e
+    // ainda assim sai como erro, não como arquivo com colunas deslocadas.
+    let bytes = arquivo::codificar(&geracao.conteudo).ok_or_else(Erro::fora_do_latin1)?;
     Ok((
         [(
             axum::http::header::CONTENT_TYPE,
             "text/plain; charset=iso-8859-1",
         )],
-        geracao.conteudo,
+        bytes,
     )
         .into_response())
 }
@@ -286,6 +294,18 @@ impl Erro {
             status: StatusCode::BAD_REQUEST,
             erro: "cenario_invalido".into(),
             detalhe: erro.to_string(),
+            layouts_disponiveis: None,
+        }
+    }
+
+    fn fora_do_latin1() -> Self {
+        Self {
+            status: StatusCode::BAD_REQUEST,
+            erro: "remessa_fora_do_latin1".into(),
+            detalhe: "A remessa tem caractere fora do ISO-8859-1. CNAB é posicional em \
+                      bytes latin-1, e um caractere sem byte que o represente não tem como \
+                      ocupar a sua coluna no arquivo de retorno."
+                .into(),
             layouts_disponiveis: None,
         }
     }
