@@ -1,4 +1,4 @@
-import type { CondicaoDe, DslCondition, Posicao } from "../rule-mapper.js";
+import type { CondicaoDe, DslCondition, ModoComparacao, Posicao } from "../rule-mapper.js";
 import {
   aplicarComparacao,
   ExpressaoNaoSuportada,
@@ -67,13 +67,8 @@ export function avaliarCondicao(
     case "numero_da_linha": {
       const campo = lerFaixa(condicao.alvo, condicao.posicao, ctx);
       if (campo === null) return null;
-      let numero: number;
-      try {
-        numero = indiceDe(condicao.fluxo, ctx);
-      } catch (erro) {
-        if (erro instanceof ExpressaoNaoSuportada) return null;
-        throw erro;
-      }
+      const numero = naoSuportadoComoNull(() => indiceDe(condicao.fluxo, ctx));
+      if (numero === null) return null;
       // O fonte compara texto com número, e o `==` do JavaScript coage a faixa:
       // `"000006"` passa como 6.
       return aplicarComparacao(condicao.operador, campo, numero);
@@ -92,16 +87,11 @@ export function avaliarCondicao(
     case "digito_verificador":
       return avaliarDigitoVerificador(condicao, ctx);
 
-    case "disjuncao": {
-      const partes = condicao.partes.map((parte) => avaliarCondicao(parte, ctx));
-      if (partes.some((p) => p === null)) return null;
-      return partes.some(Boolean);
-    }
-
+    case "disjuncao":
     case "conjuncao": {
       const partes = condicao.partes.map((parte) => avaliarCondicao(parte, ctx));
       if (partes.some((p) => p === null)) return null;
-      return partes.every(Boolean);
+      return condicao.tipo === "disjuncao" ? partes.some(Boolean) : partes.every(Boolean);
     }
 
     case "custom":
@@ -172,12 +162,10 @@ export function calcularDigito(
       esperado = faixa.valor;
       continue;
     }
-    try {
-      esperado = avaliarValor(faixa.expressao, { ...ctx, variaveis: { resto } });
-    } catch (erro) {
-      if (erro instanceof ExpressaoNaoSuportada) return null;
-      throw erro;
-    }
+    esperado = naoSuportadoComoNull(() =>
+      avaliarValor(faixa.expressao, { ...ctx, variaveis: { resto } })
+    );
+    if (esperado === null) return null;
   }
   return esperado;
 }
@@ -231,7 +219,7 @@ function comparar(
   operador: string,
   campo: string,
   valor: string,
-  comparacao: "estrita" | "frouxa"
+  comparacao: ModoComparacao
 ): boolean {
   // Comparação frouxa é a do fonte contra literal sem aspas: o JavaScript converte
   // a string lida para número antes de comparar, e é isso que faz `" 1"` passar
@@ -250,19 +238,31 @@ function lerFaixa(
   return linhaDe(ctx, indice).substring(posicao.inicio0, posicao.fim0);
 }
 
+/** O que resolver um índice precisa saber: a linha corrente e as variáveis do fonte. */
+type ContextoDeIndice = Pick<ContextoArquivo, "i" | "variaveis">;
+
 /** `res[i]`, `res[0]`, `res[i + 2]`, `res[j]` — o índice pode ser aritmético. */
-export function resolverIndice(alvo: string, ctx: ContextoArquivo): number | null {
+export function resolverIndice(alvo: string, ctx: ContextoDeIndice): number | null {
   const dentro = alvo.match(/^res\[(.+)\]$/);
   if (!dentro) return null;
+  return naoSuportadoComoNull(() => indiceDe(dentro[1], ctx));
+}
+
+/**
+ * Roda `calcular`; o que o avaliador não sabe resolver (`ExpressaoNaoSuportada`) vira
+ * `null`, que o resto do runner trata como *não avaliável*. Qualquer outro erro é bug
+ * e sobe.
+ */
+function naoSuportadoComoNull<T>(calcular: () => T): T | null {
   try {
-    return indiceDe(dentro[1], ctx);
+    return calcular();
   } catch (erro) {
     if (erro instanceof ExpressaoNaoSuportada) return null;
     throw erro;
   }
 }
 
-function indiceDe(expressao: string, ctx: ContextoArquivo): number {
+function indiceDe(expressao: string, ctx: ContextoDeIndice): number {
   const limpo = expressao.trim();
   const numero = limpo.match(/^\d+$/);
   if (numero) return Number(limpo);
@@ -280,7 +280,7 @@ function indiceDe(expressao: string, ctx: ContextoArquivo): number {
   throw new ExpressaoNaoSuportada(`índice não suportado: ${limpo}`);
 }
 
-function variavelDeIndice(nome: string, ctx: ContextoArquivo): number {
+function variavelDeIndice(nome: string, ctx: ContextoDeIndice): number {
   if (nome === "i") return ctx.i;
   // `j = i + 1` no fonte.
   if (nome === "j") return ctx.i + 1;

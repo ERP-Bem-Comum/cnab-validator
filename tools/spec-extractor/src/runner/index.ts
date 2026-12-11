@@ -116,12 +116,13 @@ export function aplicarSpec(regras: DslRule[], linhas: string[]): Relatorio {
 
       avaliadas.add(regra.id);
       if (resultado) {
+        const linha = linhaRelatada(regra, i);
         achados.push({
           regra_id: regra.id,
-          linha: linhaRelatada(regra, i),
+          linha,
           registro: regra.registro,
           colunas: regra.colunas,
-          mensagem: preencherMensagem(regra.mensagem, linhaRelatada(regra, i)),
+          mensagem: preencherMensagem(regra.mensagem, linha),
         });
       }
     }
@@ -173,7 +174,7 @@ function linhasDaRegra(regra: DslRule, linhas: string[]): number[] {
 /** A linha que a mensagem reporta é a do alvo, que nem sempre é a linha corrente. */
 function linhaRelatada(regra: DslRule, i: number): number {
   const alvo = regra.registro_alvo[0] ?? "res[0]";
-  const indice = resolverIndice(alvo, { linhas: [], i });
+  const indice = resolverIndice(alvo, { i });
   return (indice ?? i) + 1;
 }
 
