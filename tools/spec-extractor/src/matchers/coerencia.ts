@@ -1,6 +1,6 @@
-// Arquétipos que comparam a faixa com algo que não é literal: com o fluxo do laço
-// (`numero_da_linha`) e com o comprimento da linha (`tamanho_linha`). A coerência entre
-// duas faixas entra aqui na etapa seguinte.
+// Arquétipos que comparam a faixa com algo que não é literal: com outra faixa
+// (`coerencia_registro`), com o fluxo do laço (`numero_da_linha`) e com o comprimento
+// da linha (`tamanho_linha`).
 
 import type { AtribuicaoFonte } from "../ast-walker.js";
 import { ultimaExpressao } from "../digito-calculo.js";
@@ -89,7 +89,7 @@ export function inferirNumeroDaLinha(
 }
 
 /** `- 2` vira `-2`; `+ 1` vira `1`. */
-export function sinalDe(sinal: string | undefined, valor: string): number {
+function sinalDe(sinal: string | undefined, valor: string): number {
   const magnitude = parseInt(valor, 10);
   return sinal === "-" ? -magnitude : magnitude;
 }
@@ -109,5 +109,44 @@ export function inferirTamanhoLinha(condicao: string): DslCondition | null {
     alvo,
     operador,
     tamanho: parseInt(tamanho, 10),
+  };
+}
+
+/**
+ * Coerência entre duas leituras: a mesma faixa em linhas distintas (`res[i]`
+ * contra `res[j]` ou `res[i + 1]`), que sustenta "banco único por lote", ou
+ * dois campos da mesma linha, que é como o fonte compara datas entre si. O
+ * operador relacional faz parte: "data do desconto superior à do vencimento" é
+ * exatamente uma comparação de faixa contra faixa.
+ * O deslocamento (`- 1`, `- 2`) é opcional e pode estar de qualquer um dos
+ * lados: o fonte escreve ora `a != b - 1` (sequencial que avança), ora
+ * `a - 2 != b` (quantidade de registros descontando header e trailer).
+ */
+export function inferirCoerencia(condicao: string): DslCondition | null {
+  const coerencia = condicao.match(
+    /^(res\[[^\]]+\])\.substring\((\d+),\s*(\d+)\)(?:\s*([-+])\s*(\d+))?\s*(===|!==|==|!=|>=|<=|>|<)\s*(res\[[^\]]+\])\.substring\((\d+),\s*(\d+)\)(?:\s*([-+])\s*(\d+))?$/
+  );
+  if (!coerencia) return null;
+
+  const [, alvoA, a1, b1, sinalA, deltaA, operador, alvoB, a2, b2, sinalB, deltaB] =
+    coerencia;
+  const ajuste = deltaA === undefined ? null : sinalDe(sinalA, deltaA);
+  const ajusteOutro = deltaB === undefined ? null : sinalDe(sinalB, deltaB);
+  // Faixa comparada consigo mesma não é regra; é sempre verdadeira ou sempre
+  // falsa. Com deslocamento ela volta a ser regra: `a != a - 1` é sempre erro,
+  // mas `a >= a - 1` não, e nenhum dos dois é o teste degenerado.
+  const mesmaLeitura =
+    alvoA === alvoB && a1 === a2 && b1 === b2 && ajuste === null && ajusteOutro === null;
+  if (mesmaLeitura) return null;
+
+  return {
+    tipo: "coerencia_registro",
+    alvo: alvoA,
+    posicao: { inicio0: parseInt(a1, 10), fim0: parseInt(b1, 10) },
+    operador,
+    outro: alvoB,
+    posicao_outro: { inicio0: parseInt(a2, 10), fim0: parseInt(b2, 10) },
+    ajuste,
+    ajuste_outro: ajusteOutro,
   };
 }

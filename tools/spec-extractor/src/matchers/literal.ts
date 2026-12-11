@@ -1,8 +1,9 @@
-// Arquétipos que comparam uma faixa com literal: `intervalo` (relacional) e
-// `numerico_branco` (`isNaN(faixa) || teste residual`).
+// Arquétipos que comparam uma faixa com literal: `literal_fixo`, `intervalo` (relacional)
+// e `numerico_branco` (`isNaN(faixa) || teste residual`).
 
 import type { DslCondition, ExigenciaNumericoBranco } from "../dsl-tipos.js";
 import { splitLogicalClauses, stripOuterParens } from "../texto-js.js";
+import { parseComparacaoDePosicao } from "./comparacao.js";
 
 const RELACIONAIS = /^(res\[[^\]]+\])\.substring\((\d+),\s*(\d+)\)\s*(>=|<=|>|<)\s*(?:"([^"]*)"|'([^']*)'|(\d+))$/;
 
@@ -77,5 +78,19 @@ export function inferirNumericoBranco(condicao: string): DslCondition | null {
     posicao: { inicio0: parseInt(inicio, 10), fim0: parseInt(fim, 10) },
     exige,
     residuo: { padrao, operador, valor: parseInt(valor, 10) },
+  };
+}
+
+/** Faixa comparada com literal por igualdade: o `literal_fixo`. */
+export function inferirLiteralFixo(condicao: string): DslCondition | null {
+  const literal = parseComparacaoDePosicao(condicao);
+  if (!literal || literal.valor === null) return null;
+  return {
+    tipo: "literal_fixo",
+    alvo: literal.alvo,
+    posicao: { inicio0: literal.inicio0, fim0: literal.fim0 },
+    operador: literal.operador,
+    valor: literal.valor,
+    comparacao: literal.comparacao,
   };
 }
