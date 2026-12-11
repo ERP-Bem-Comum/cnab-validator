@@ -17,6 +17,7 @@ pub mod expressao;
 pub mod valor;
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use cnab_specs::{Colunas, Condicao, Regra};
 use serde::{Deserialize, Serialize};
@@ -151,12 +152,16 @@ pub fn aplicar_spec(regras: &[Regra], linhas: &[String]) -> Relatorio {
 /// Sobre quais linhas a regra roda. Regra cujo alvo é uma linha fixa (`res[0]`) é
 /// avaliada uma vez só — o fonte a escreve fora do laço, e repeti-la por linha
 /// produziria o mesmo achado N vezes.
-fn linhas_da_regra(regra: &Regra, linhas: &[String]) -> Vec<usize> {
-    let alvo = regra.registro_alvo.first().map_or("res[0]", String::as_str);
-    if let Some(fixo) = indice_fixo(alvo) {
-        return vec![fixo];
+fn linhas_da_regra(regra: &Regra, linhas: &[String]) -> Range<usize> {
+    match indice_fixo(alvo_da_regra(regra)) {
+        Some(fixo) => fixo..fixo + 1,
+        None => 0..linhas.len(),
     }
-    (0..linhas.len()).collect()
+}
+
+/// O registro que a regra lê; sem alvo declarado o fonte escreve `res[0]`.
+fn alvo_da_regra(regra: &Regra) -> &str {
+    regra.registro_alvo.first().map_or("res[0]", String::as_str)
 }
 
 fn indice_fixo(alvo: &str) -> Option<usize> {
@@ -166,7 +171,7 @@ fn indice_fixo(alvo: &str) -> Option<usize> {
 
 /// A linha que a mensagem reporta é a do alvo, que nem sempre é a linha corrente.
 fn linha_relatada(regra: &Regra, i: usize) -> usize {
-    let alvo = regra.registro_alvo.first().map_or("res[0]", String::as_str);
+    let alvo = alvo_da_regra(regra);
     let vazio: Vec<String> = Vec::new();
     let ctx = Contexto::novo(&vazio, i);
     match resolver_indice(alvo, &ctx) {
