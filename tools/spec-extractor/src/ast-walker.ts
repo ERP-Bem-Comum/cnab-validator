@@ -124,7 +124,7 @@ export function extractRulesFromFunction(
       lineOffset,
       familia,
       variaveis: new Map(),
-      ordem: { valor: 0 },
+      ordem: 0,
     };
     for (const stmt of targetBody.body) {
       visitStatement(stmt, ctx, []);
@@ -143,7 +143,7 @@ interface WalkContext {
   /** Atribuições vistas até aqui, por nome de variável. */
   variaveis: Map<string, AtribuicaoInterna[]>;
   /** Ordem global das atribuições, para desempatar quem redefine quem. */
-  ordem: { valor: number };
+  ordem: number;
 }
 
 function visitStatement(stmt: Statement, ctx: WalkContext, guards: Guard[]): void {
@@ -161,9 +161,9 @@ function visitStatement(stmt: Statement, ctx: WalkContext, guards: Guard[]): voi
         source: testSource,
         test: stmt.test,
         negada: false,
-        ordem: ctx.ordem.valor++,
+        ordem: ctx.ordem++,
       };
-      visitWithGuard(stmt.consequent, ctx, guards, guardPositiva);
+      visitStatement(stmt.consequent, ctx, [...guards, guardPositiva]);
 
       if (stmt.alternate) {
         const negated = `!(${testSource})`;
@@ -173,9 +173,8 @@ function visitStatement(stmt: Statement, ctx: WalkContext, guards: Guard[]): voi
           negada: true,
           ordem: guardPositiva.ordem,
         };
-        if (stmt.alternate.type === "IfStatement") {
-          visitStatement(stmt.alternate, ctx, [...guards, guardNegativa]);
-        } else if (
+        // `else if` não emite regra aqui: o `if` aninhado é quem emite, na visita.
+        if (
           stmt.alternate.type === "BlockStatement" ||
           stmt.alternate.type === "ExpressionStatement"
         ) {
@@ -183,10 +182,8 @@ function visitStatement(stmt: Statement, ctx: WalkContext, guards: Guard[]): voi
           if (altMessage && !isNoise(altMessage)) {
             emitRule(ctx, stmt.alternate, altMessage, negated, guards, alvo);
           }
-          visitWithGuard(stmt.alternate, ctx, guards, guardNegativa);
-        } else {
-          visitStatement(stmt.alternate, ctx, [...guards, guardNegativa]);
         }
+        visitStatement(stmt.alternate, ctx, [...guards, guardNegativa]);
       }
       break;
     }
@@ -267,7 +264,7 @@ function registrarValor(
     operador,
     expressao,
     guardas: guards.map((g) => `(${g.source})`),
-    ordem: ctx.ordem.valor++,
+    ordem: ctx.ordem++,
   });
   ctx.variaveis.set(nome, lista);
 }
@@ -437,6 +434,7 @@ function emitRule(
   alvo: string | null
 ): void {
   const classificacao = classificarRegistro(mensagem, guards, alvo, ctx.familia);
+  const ordemDaRegra = ctx.ordem++;
 
   ctx.rules.push({
     funcao_origem: ctx.functionName,
@@ -450,22 +448,9 @@ function emitRule(
     registro_origem: classificacao.origem,
     colunas: extrairColunas(mensagem),
     alvo,
-    ambiente: ambienteDaCondicao(condicaoPropria, ctx, guards, ctx.ordem.valor++),
+    ambiente: ambienteDaCondicao(condicaoPropria, ctx, guards, ordemDaRegra),
     ambiente_guarda: ambienteDasGuardas(guards, ctx),
   });
-}
-
-function visitWithGuard(
-  stmt: Statement,
-  ctx: WalkContext,
-  guards: Guard[],
-  guard: Guard
-): void {
-  if (stmt.type === "BlockStatement") {
-    visitBlock(stmt, ctx, [...guards, guard]);
-  } else {
-    visitStatement(stmt, ctx, [...guards, guard]);
-  }
 }
 
 function visitBlock(block: BlockStatement, ctx: WalkContext, guards: Guard[]): void {
