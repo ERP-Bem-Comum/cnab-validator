@@ -166,17 +166,21 @@ async fn validar(
 /// Layout de retorno a usar. Só existe um hoje, e é o default; o parâmetro
 /// existe para o dia em que houver outro, e não para ser adivinhado depois.
 #[derive(Debug, Deserialize)]
+#[serde(default)]
 struct ParametrosRetorno {
-    #[serde(default = "retorno_padrao")]
     layout: String,
     /// Quando `true`, devolve JSON com o arquivo e o que foi escrito, em vez do
     /// arquivo cru. Útil para conferir o cenário sem abrir o arquivo.
-    #[serde(default)]
     detalhado: bool,
 }
 
-fn retorno_padrao() -> String {
-    "retorno-multipag".to_string()
+impl Default for ParametrosRetorno {
+    fn default() -> Self {
+        Self {
+            layout: "retorno-multipag".to_string(),
+            detalhado: false,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]

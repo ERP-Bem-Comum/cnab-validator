@@ -62,30 +62,22 @@ const CODIGO_RETORNO_PADRAO: &str = "2";
 /// dígitos concatenados, e o que se perde ao tratá-lo como um só costuma ser a
 /// causa secundária da recusa.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, default)]
 pub struct Cenario {
     /// Ocorrências de todo registro de detalhe que não tenha override.
-    #[serde(default)]
     pub padrao: Vec<String>,
     /// Ocorrências por número de linha (1-based, como as mensagens do validador).
-    #[serde(default)]
     pub por_linha: BTreeMap<usize, Vec<String>>,
     /// Ocorrências do envelope — header e trailer, de arquivo e de lote.
     ///
     /// Separado do detalhe de propósito: recusa de envelope é o caso que um
     /// consumidor que varre só o detalhe não enxerga, e simular isso é metade da
     /// razão de este gerador existir.
-    #[serde(default)]
     pub envelope: Vec<String>,
     /// Valor do código de remessa/retorno (coluna 143 do header de arquivo).
     ///
     /// Default `2`. É o único campo cujo valor não sai do fonte do banco.
-    #[serde(default = "codigo_retorno_padrao")]
     pub codigo_retorno: String,
-}
-
-fn codigo_retorno_padrao() -> String {
-    CODIGO_RETORNO_PADRAO.to_string()
 }
 
 impl Default for Cenario {
@@ -94,7 +86,7 @@ impl Default for Cenario {
             padrao: Vec::new(),
             por_linha: BTreeMap::new(),
             envelope: Vec::new(),
-            codigo_retorno: codigo_retorno_padrao(),
+            codigo_retorno: CODIGO_RETORNO_PADRAO.to_string(),
         }
     }
 }
