@@ -645,7 +645,6 @@ function inferirCondicaoSimples(
 ): DslCondition {
   const { alvo, condicaoGuarda, ambiente, mensagem } = ctx;
   const condicao = stripOuterParens(condicaoPropria);
-  const posicaoPropria = extrairPosicoesDaCondicao(condicao, alvo);
   const posicoesProprias = todasAsFaixas(condicao, alvo);
 
   // Fusão de cadeia: o fonte expressa domínio negado encadeando `if` aninhados sobre

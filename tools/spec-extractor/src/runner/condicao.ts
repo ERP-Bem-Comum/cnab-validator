@@ -1,7 +1,6 @@
 import type { DslCondition } from "../rule-mapper.js";
 import {
   aplicarComparacao,
-  avaliarExpressao,
   ExpressaoNaoSuportada,
   linhaDe,
   type ContextoArquivo,
@@ -289,5 +288,3 @@ function variavelDeIndice(nome: string, ctx: ContextoArquivo): number {
   if (typeof variavel === "number") return variavel;
   throw new ExpressaoNaoSuportada(`índice desconhecido: ${nome}`);
 }
-
-export { avaliarExpressao };
