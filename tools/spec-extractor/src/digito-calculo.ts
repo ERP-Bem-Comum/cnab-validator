@@ -7,6 +7,7 @@ import type {
   DslCondition,
   FaixaDeResto,
   ParcelaBase,
+  Posicao,
   VariavelDaGuarda,
 } from "./dsl-tipos.js";
 import { FAIXA, faixaDoMatch, IDENT, IDENTIFICADORES, LITERAL, OP_CMP } from "./padroes.js";
@@ -14,21 +15,62 @@ import { splitSoma, stripOuterParens } from "./texto-js.js";
 
 const SO_IDENT = new RegExp(String.raw`^${IDENT}$`);
 const SO_LITERAL = new RegExp(String.raw`^${LITERAL}$`);
-const FAIXA_DIFERENTE_DE_VARIAVEL = new RegExp(
-  String.raw`^${FAIXA}\s*(!==|!=)\s*(${IDENT})$`
-);
-const FUNCAO_DA_FAIXA_DIFERENTE_DE_VARIAVEL = new RegExp(
-  String.raw`^(${IDENT})\(${FAIXA}\)\s*(!==|!=)\s*(${IDENT})$`
-);
+/** Início do texto: a faixa embrulhada numa função (grupos 1-4) ou a faixa nua (5-7). */
+const FAIXA_COM_FUNCAO = new RegExp(String.raw`^(?:(${IDENT})\(${FAIXA}\)|${FAIXA})`);
+const DIFERENTE_DE_VARIAVEL = new RegExp(String.raw`^\s*(!==|!=)\s*(${IDENT})$`);
+const VEZES_PESO = new RegExp(String.raw`^\s*\*\s*(\d+)$`);
 const GUARDA_DE_RESTO = new RegExp(String.raw`^(${IDENT})\s*(${OP_CMP})\s*(\d+)$`);
 const PRODUTO_DE_FAIXA = new RegExp(String.raw`^${FAIXA}\s*\*\s*(\d+)$`);
 const PRODUTO_DE_FAIXA_REDUZIDO = new RegExp(
   String.raw`^\(${FAIXA}\s*\*\s*(\d+)\)\s*-\s*(\d+)$`
 );
 const EXCESSO_DO_PRODUTO = new RegExp(String.raw`^${FAIXA}\s*\*\s*(\d+)\s*>\s*(\d+)$`);
-const PRODUTO_DA_FUNCAO_DA_FAIXA = new RegExp(
-  String.raw`^(${IDENT})\(${FAIXA}\)\s*\*\s*(\d+)$`
-);
+
+/**
+ * Lê no começo do texto uma faixa, nua ou passada por uma função
+ * (`res[0].substring(1, 2)` ou `fn(res[0].substring(1, 2))`), e devolve o que
+ * sobra depois dela para o chamador conferir. O CNPJ alfanumérico é o caso da
+ * função: ele passa cada posição por ela antes de comparar ou multiplicar.
+ */
+function lerFaixaComFuncao(texto: string): {
+  transformacao: string | null;
+  alvo: string;
+  posicao: Posicao;
+  resto: string;
+} | null {
+  const m = texto.match(FAIXA_COM_FUNCAO);
+  if (!m) return null;
+  const grupo = m[1] === undefined ? 5 : 2;
+  return {
+    transformacao: m[1] ?? null,
+    alvo: m[grupo],
+    posicao: faixaDoMatch(m, grupo + 1),
+    resto: texto.slice(m[0].length),
+  };
+}
+
+/**
+ * O dígito que a variável carrega, com o cálculo inteiro: o dígito esperado por
+ * faixa de resto e a soma ponderada que dá o resto. `null` quando qualquer das
+ * duas metades não se resolve — publicar só uma inventaria o resto.
+ */
+function resolverDigitoCalculado(
+  nome: string,
+  ambiente: Record<string, AtribuicaoFonte[]>
+): {
+  faixas: FaixaDeResto[];
+  base: ParcelaBase[];
+  modulo: number;
+  dobra: Dobra | null;
+} | null {
+  const resultado = resolverResultado(nome, ambiente);
+  if (!resultado) return null;
+
+  const calculo = resolverResto(resultado.varResto, ambiente);
+  if (!calculo) return null;
+
+  return { faixas: resultado.faixas, ...calculo };
+}
 
 /**
  * Resolve as variáveis que as guardas citam. Só publica o que se resolve
@@ -48,20 +90,17 @@ export function resolverVariaveisDaGuarda(
   for (const nome of citadas) {
     if (!(nome in ambiente)) continue;
 
-    const resultado = resolverResultado(nome, ambiente);
-    if (resultado) {
-      const calculo = resolverResto(resultado.varResto, ambiente);
-      if (calculo) {
-        variaveis.push({
-          nome,
-          tipo: "digito_verificador",
-          base: calculo.base,
-          modulo: calculo.modulo,
-          dobra: calculo.dobra,
-          resultado: resultado.faixas,
-        });
-        continue;
-      }
+    const digito = resolverDigitoCalculado(nome, ambiente);
+    if (digito) {
+      variaveis.push({
+        nome,
+        tipo: "digito_verificador",
+        base: digito.base,
+        modulo: digito.modulo,
+        dobra: digito.dobra,
+        resultado: digito.faixas,
+      });
+      continue;
     }
 
     // A guarda também compara o resto direto, sem passar por dígito: é como o
@@ -96,30 +135,23 @@ export function inferirDigitoVerificador(
 ): DslCondition | null {
   if (!ambiente) return null;
 
-  const comFuncao = condicao.match(FUNCAO_DA_FAIXA_DIFERENTE_DE_VARIAVEL);
-  const direto = condicao.match(FAIXA_DIFERENTE_DE_VARIAVEL);
-  if (!comFuncao && !direto) return null;
+  const leitura = lerFaixaComFuncao(condicao);
+  const comparacao = leitura?.resto.match(DIFERENTE_DE_VARIAVEL);
+  if (!leitura || !comparacao) return null;
+  const variavel = comparacao[2];
 
-  const transformacao = comFuncao ? comFuncao[1] : null;
-  const [alvo, inicio, fim, variavel] = comFuncao
-    ? [comFuncao[2], comFuncao[3], comFuncao[4], comFuncao[6]]
-    : [direto![1], direto![2], direto![3], direto![5]];
-
-  const resultado = resolverResultado(variavel, ambiente);
-  if (!resultado) return null;
-
-  const calculo = resolverResto(resultado.varResto, ambiente);
-  if (!calculo) return null;
+  const digito = resolverDigitoCalculado(variavel, ambiente);
+  if (!digito) return null;
 
   return {
     tipo: "digito_verificador",
-    alvo,
-    posicao: { inicio0: parseInt(inicio, 10), fim0: parseInt(fim, 10) },
-    base: calculo.base,
-    modulo: calculo.modulo,
-    dobra: calculo.dobra,
-    resultado: resultado.faixas,
-    transformacao,
+    alvo: leitura.alvo,
+    posicao: leitura.posicao,
+    base: digito.base,
+    modulo: digito.modulo,
+    dobra: digito.dobra,
+    resultado: digito.faixas,
+    transformacao: leitura.transformacao,
     variavel,
     documento: inferirDocumento(`${condicao} ${mensagem}`),
   };
@@ -144,13 +176,18 @@ function resolverResultado(
   if (!atribuicoes || atribuicoes.length === 0) return null;
 
   let varResto: string | null = null;
-  const brutas: { quando: string | null; expressao: string }[] = [];
+  const brutas: {
+    quando: string | null;
+    /** A guarda de resto já casada, para não casar de novo no fim. */
+    guarda: RegExpMatchArray | null;
+    expressao: string;
+  }[] = [];
 
   for (const a of atribuicoes) {
     if (a.operador !== "=") return null;
 
     if (!a.quando) {
-      brutas.push({ quando: null, expressao: a.expressao });
+      brutas.push({ quando: null, guarda: null, expressao: a.expressao });
       continue;
     }
 
@@ -160,7 +197,7 @@ function resolverResultado(
     const [, nome] = guarda;
     if (varResto && varResto !== nome) return null;
     varResto = nome;
-    brutas.push({ quando: a.quando, expressao: a.expressao });
+    brutas.push({ quando: a.quando, guarda, expressao: a.expressao });
   }
 
   // Sem nenhuma condicional, a variável de resto só pode vir do valor padrão.
@@ -174,9 +211,7 @@ function resolverResultado(
 
   const nomeResto = varResto;
   const faixas = brutas.map((b) => {
-    const guarda = b.quando
-      ? stripOuterParens(b.quando).match(GUARDA_DE_RESTO)
-      : null;
+    const { guarda } = b;
     const literal = b.expressao.match(SO_LITERAL);
     return {
       operador: guarda ? guarda[2] : null,
@@ -342,23 +377,18 @@ function parseSomaPonderada(expressao: string): ParcelaBase[] | null {
   const parcelas = splitSoma(expressao);
   if (parcelas.length < 2) return null;
 
-  // O CNPJ alfanumérico passa cada posição por uma função antes de multiplicar.
   const base: ParcelaBase[] = [];
+  // Cada parcela é `faixa * peso`, com a faixa possivelmente passada por uma função.
   for (const parcela of parcelas) {
-    const m1 = parcela.match(PRODUTO_DA_FUNCAO_DA_FAIXA);
-    const m2 = m1 ? null : parcela.match(PRODUTO_DE_FAIXA);
-    if (!m1 && !m2) return null;
-
-    const [transformacao, alvo, inicio, fim, peso] = m1
-      ? [m1[1], m1[2], m1[3], m1[4], m1[5]]
-      : [null, m2![1], m2![2], m2![3], m2![4]];
+    const leitura = lerFaixaComFuncao(parcela);
+    const vezesPeso = leitura?.resto.match(VEZES_PESO);
+    if (!leitura || !vezesPeso) return null;
 
     base.push({
-      alvo,
-      inicio0: parseInt(inicio, 10),
-      fim0: parseInt(fim, 10),
-      peso: parseInt(peso, 10),
-      transformacao,
+      alvo: leitura.alvo,
+      ...leitura.posicao,
+      peso: parseInt(vezesPeso[1], 10),
+      transformacao: leitura.transformacao,
     });
   }
   return base;
