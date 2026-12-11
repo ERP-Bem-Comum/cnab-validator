@@ -1,6 +1,7 @@
 import { parse } from "acorn";
 import { simple } from "acorn-walk";
 import type { FamiliaLayout } from "./config.js";
+import { IDENTIFICADORES } from "./padroes.js";
 import type {
   Node,
   Statement,
@@ -290,7 +291,7 @@ const IDENTIFICADORES_IGNORADOS = new Set([
 ]);
 
 function identificadoresLivres(expressao: string): string[] {
-  const encontrados = expressao.match(/[A-Za-z_$][\w$]*/g) ?? [];
+  const encontrados = expressao.match(IDENTIFICADORES) ?? [];
   return encontrados.filter((nome) => !IDENTIFICADORES_IGNORADOS.has(nome));
 }
 

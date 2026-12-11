@@ -2,7 +2,10 @@
 // `dominio` e `literal_fixo` compartilham.
 
 import type { ModoComparacao } from "../dsl-tipos.js";
+import { FAIXA, faixaDoMatch, LITERAL, OP_IGUALDADE } from "../padroes.js";
 import { stripOuterParens } from "../texto-js.js";
+
+const COMPARACAO_DE_FAIXA = new RegExp(String.raw`^${FAIXA}\s*(${OP_IGUALDADE})\s*${LITERAL}$`);
 
 /** Comparação de uma faixa contra um literal, já com as negações resolvidas. */
 export interface ComparacaoDePosicao {
@@ -29,20 +32,19 @@ export function parseComparacaoDePosicao(clausula: string): ComparacaoDePosicao 
     negada = !negada;
   }
 
-  const m = expr.match(
-    /^(res\[[^\]]+\])\.substring\((\d+),\s*(\d+)\)\s*(===|!==|==|!=)\s*(?:"([^"]*)"|'([^']*)'|(\d+))$/
-  );
+  const m = expr.match(COMPARACAO_DE_FAIXA);
   if (!m) return null;
 
-  const [, alvo, inicio, fim, operadorFonte, aspasDuplas, aspasSimples, numerico] = m;
+  const [, alvo, , , operadorFonte, aspasDuplas, aspasSimples, numerico] = m;
+  const { inicio0, fim0 } = faixaDoMatch(m, 2);
   const estrito = operadorFonte === "===" || operadorFonte === "!==";
   const igualdade = operadorFonte === "==" || operadorFonte === "===";
   const comAspas = aspasDuplas !== undefined || aspasSimples !== undefined;
 
   return {
     alvo,
-    inicio0: parseInt(inicio, 10),
-    fim0: parseInt(fim, 10),
+    inicio0,
+    fim0,
     operador: igualdade !== negada ? "==" : "!=",
     valor: aspasDuplas ?? aspasSimples ?? numerico,
     // `substring()` devolve string: só há coerção quando o literal é numérico e o

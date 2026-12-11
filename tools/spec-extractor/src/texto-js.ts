@@ -5,14 +5,17 @@
 // não pode depender do código que ele confere.
 
 import type { Posicao } from "./dsl-tipos.js";
+import { faixaDoMatch, SUBSTRING } from "./padroes.js";
+
+const UMA_FAIXA = new RegExp(SUBSTRING);
 
 /** Todas as faixas que a condição lê do alvo, na ordem em que aparecem. */
 export function todasAsFaixas(condicao: string, alvo: string): Posicao[] {
   const escaped = alvo.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const regex = new RegExp(`${escaped}\\.substring\\((\\d+),\\s*(\\d+)\\)`, "g");
+  const regex = new RegExp(escaped + SUBSTRING, "g");
   const faixas: Posicao[] = [];
   for (const m of condicao.matchAll(regex)) {
-    faixas.push({ inicio0: parseInt(m[1], 10), fim0: parseInt(m[2], 10) });
+    faixas.push(faixaDoMatch(m, 1));
   }
   return faixas;
 }
@@ -24,21 +27,16 @@ export function extrairPosicoesDaCondicao(
   // Tenta extrair a posição da substring do alvo específico (ex: res[0].substring(a,b))
   // para evitar usar o primeiro .substring() da condição quando há múltiplos res[...].
   const escaped = alvo.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const specific = new RegExp(`${escaped}\\.substring\\((\\d+),\\s*(\\d+)\\)`);
+  const specific = new RegExp(escaped + SUBSTRING);
   const specificMatch = condicao.match(specific);
-  if (specificMatch) {
-    return {
-      inicio0: parseInt(specificMatch[1], 10),
-      fim0: parseInt(specificMatch[2], 10),
-    };
-  }
+  if (specificMatch) return faixaDoMatch(specificMatch, 1);
 
   // Fallback: primeiro .substring() encontrado. Pode ser impreciso quando a
   // condição referencia mais de um res[...]; nesses casos o consumidor deve
   // tratar as colunas com cautela.
-  const fallback = condicao.match(/\.substring\((\d+),\s*(\d+)\)/);
+  const fallback = condicao.match(UMA_FAIXA);
   if (!fallback) return null;
-  return { inicio0: parseInt(fallback[1], 10), fim0: parseInt(fallback[2], 10) };
+  return faixaDoMatch(fallback, 1);
 }
 
 /**

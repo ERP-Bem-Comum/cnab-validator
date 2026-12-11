@@ -9,7 +9,26 @@ import type {
   ParcelaBase,
   VariavelDaGuarda,
 } from "./dsl-tipos.js";
+import { FAIXA, faixaDoMatch, IDENT, IDENTIFICADORES, LITERAL, OP_CMP } from "./padroes.js";
 import { splitSoma, stripOuterParens } from "./texto-js.js";
+
+const SO_IDENT = new RegExp(String.raw`^${IDENT}$`);
+const SO_LITERAL = new RegExp(String.raw`^${LITERAL}$`);
+const FAIXA_DIFERENTE_DE_VARIAVEL = new RegExp(
+  String.raw`^${FAIXA}\s*(!==|!=)\s*(${IDENT})$`
+);
+const FUNCAO_DA_FAIXA_DIFERENTE_DE_VARIAVEL = new RegExp(
+  String.raw`^(${IDENT})\(${FAIXA}\)\s*(!==|!=)\s*(${IDENT})$`
+);
+const GUARDA_DE_RESTO = new RegExp(String.raw`^(${IDENT})\s*(${OP_CMP})\s*(\d+)$`);
+const PRODUTO_DE_FAIXA = new RegExp(String.raw`^${FAIXA}\s*\*\s*(\d+)$`);
+const PRODUTO_DE_FAIXA_REDUZIDO = new RegExp(
+  String.raw`^\(${FAIXA}\s*\*\s*(\d+)\)\s*-\s*(\d+)$`
+);
+const EXCESSO_DO_PRODUTO = new RegExp(String.raw`^${FAIXA}\s*\*\s*(\d+)\s*>\s*(\d+)$`);
+const PRODUTO_DA_FUNCAO_DA_FAIXA = new RegExp(
+  String.raw`^(${IDENT})\(${FAIXA}\)\s*\*\s*(\d+)$`
+);
 
 /**
  * Resolve as variáveis que as guardas citam. Só publica o que se resolve
@@ -23,7 +42,7 @@ export function resolverVariaveisDaGuarda(
 ): VariavelDaGuarda[] | null {
   if (!condicaoGuarda || !ambiente) return null;
 
-  const citadas = new Set(condicaoGuarda.match(/[A-Za-z_$][\w$]*/g) ?? []);
+  const citadas = new Set(condicaoGuarda.match(IDENTIFICADORES) ?? []);
   const variaveis: VariavelDaGuarda[] = [];
 
   for (const nome of citadas) {
@@ -77,12 +96,8 @@ export function inferirDigitoVerificador(
 ): DslCondition | null {
   if (!ambiente) return null;
 
-  const comFuncao = condicao.match(
-    /^([A-Za-z_$][\w$]*)\((res\[[^\]]+\])\.substring\((\d+),\s*(\d+)\)\)\s*(!==|!=)\s*([A-Za-z_$][\w$]*)$/
-  );
-  const direto = condicao.match(
-    /^(res\[[^\]]+\])\.substring\((\d+),\s*(\d+)\)\s*(!==|!=)\s*([A-Za-z_$][\w$]*)$/
-  );
+  const comFuncao = condicao.match(FUNCAO_DA_FAIXA_DIFERENTE_DE_VARIAVEL);
+  const direto = condicao.match(FAIXA_DIFERENTE_DE_VARIAVEL);
   if (!comFuncao && !direto) return null;
 
   const transformacao = comFuncao ? comFuncao[1] : null;
@@ -139,9 +154,7 @@ function resolverResultado(
       continue;
     }
 
-    const guarda = stripOuterParens(a.quando).match(
-      /^([A-Za-z_$][\w$]*)\s*(===|!==|==|!=|>=|<=|>|<)\s*(\d+)$/
-    );
+    const guarda = stripOuterParens(a.quando).match(GUARDA_DE_RESTO);
     if (!guarda) return null;
 
     const [, nome] = guarda;
@@ -154,7 +167,7 @@ function resolverResultado(
   if (!varResto) {
     varResto =
       brutas
-        .flatMap((b) => b.expressao.match(/[A-Za-z_$][\w$]*/g) ?? [])
+        .flatMap((b) => b.expressao.match(IDENTIFICADORES) ?? [])
         .find((nome) => ambiente[nome] !== undefined) ?? null;
   }
   if (!varResto || brutas.length === 0) return null;
@@ -162,11 +175,9 @@ function resolverResultado(
   const nomeResto = varResto;
   const faixas = brutas.map((b) => {
     const guarda = b.quando
-      ? stripOuterParens(b.quando).match(
-          /^([A-Za-z_$][\w$]*)\s*(===|!==|==|!=|>=|<=|>|<)\s*(\d+)$/
-        )
+      ? stripOuterParens(b.quando).match(GUARDA_DE_RESTO)
       : null;
-    const literal = b.expressao.match(/^(?:"([^"]*)"|'([^']*)'|(\d+))$/);
+    const literal = b.expressao.match(SO_LITERAL);
     return {
       operador: guarda ? guarda[2] : null,
       resto: guarda ? parseInt(guarda[3], 10) : null,
@@ -200,20 +211,14 @@ function resolverParcelaComDobra(
   if (!atribuicoes || atribuicoes.length !== 2) return null;
   if (atribuicoes.some((a) => a.operador !== "=")) return null;
 
-  const produto = /^(res\[[^\]]+\])\.substring\((\d+),\s*(\d+)\)\s*\*\s*(\d+)$/;
-
   // O ramo do excesso subtrai; o outro é o produto puro. A ordem no fonte é
   // sempre essa, mas quem decide qual é qual é a forma, não a posição.
   const reduzido = atribuicoes.find((a) => /\)\s*-\s*\d+$/.test(a.expressao.trim()));
   const direto = atribuicoes.find((a) => a !== reduzido);
   if (!reduzido || !direto) return null;
 
-  const mDireto = stripOuterParens(direto.expressao).trim().match(produto);
-  const mReduzido = reduzido.expressao
-    .trim()
-    .match(
-      /^\((res\[[^\]]+\])\.substring\((\d+),\s*(\d+)\)\s*\*\s*(\d+)\)\s*-\s*(\d+)$/
-    );
+  const mDireto = stripOuterParens(direto.expressao).trim().match(PRODUTO_DE_FAIXA);
+  const mReduzido = reduzido.expressao.trim().match(PRODUTO_DE_FAIXA_REDUZIDO);
   if (!mDireto || !mReduzido) return null;
 
   // Mesma faixa e mesmo peso nos dois ramos: senão não é a mesma parcela.
@@ -222,11 +227,7 @@ function resolverParcelaComDobra(
   }
 
   const guardaExcesso = reduzido.quando
-    ? stripOuterParens(reduzido.quando)
-        .trim()
-        .match(
-          /^(res\[[^\]]+\])\.substring\((\d+),\s*(\d+)\)\s*\*\s*(\d+)\s*>\s*(\d+)$/
-        )
+    ? stripOuterParens(reduzido.quando).trim().match(EXCESSO_DO_PRODUTO)
     : null;
   if (!guardaExcesso) return null;
   for (let i = 1; i <= 4; i++) {
@@ -239,8 +240,7 @@ function resolverParcelaComDobra(
   return {
     parcela: {
       alvo: mDireto[1],
-      inicio0: parseInt(mDireto[2], 10),
-      fim0: parseInt(mDireto[3], 10),
+      ...faixaDoMatch(mDireto, 2),
       peso: parseInt(mDireto[4], 10),
       transformacao: null,
     },
@@ -262,7 +262,7 @@ function parseSomaComDobra(
 ): { base: ParcelaBase[]; dobra: Dobra } | null {
   const nomes = splitSoma(expressao).map((p) => p.trim());
   if (nomes.length < 2) return null;
-  if (!nomes.every((n) => /^[A-Za-z_$][\w$]*$/.test(n))) return null;
+  if (!nomes.every((n) => SO_IDENT.test(n))) return null;
 
   const base: ParcelaBase[] = [];
   let dobra: Dobra | null = null;
@@ -316,7 +316,7 @@ function resolverResto(
   if (!fonte || modulo === null) return null;
 
   // A soma costuma estar numa variável intermediária (`sm`).
-  const somaFonte = fonte.match(/^[A-Za-z_$][\w$]*$/)
+  const somaFonte = fonte.match(SO_IDENT)
     ? ultimaExpressao(ambiente[fonte])
     : fonte;
   if (!somaFonte) return null;
@@ -343,14 +343,10 @@ function parseSomaPonderada(expressao: string): ParcelaBase[] | null {
   if (parcelas.length < 2) return null;
 
   // O CNPJ alfanumérico passa cada posição por uma função antes de multiplicar.
-  const comFuncao =
-    /^([A-Za-z_$][\w$]*)\((res\[[^\]]+\])\.substring\((\d+),\s*(\d+)\)\)\s*\*\s*(\d+)$/;
-  const direta = /^(res\[[^\]]+\])\.substring\((\d+),\s*(\d+)\)\s*\*\s*(\d+)$/;
-
   const base: ParcelaBase[] = [];
   for (const parcela of parcelas) {
-    const m1 = parcela.match(comFuncao);
-    const m2 = m1 ? null : parcela.match(direta);
+    const m1 = parcela.match(PRODUTO_DA_FUNCAO_DA_FAIXA);
+    const m2 = m1 ? null : parcela.match(PRODUTO_DE_FAIXA);
     if (!m1 && !m2) return null;
 
     const [transformacao, alvo, inicio, fim, peso] = m1

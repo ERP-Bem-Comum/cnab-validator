@@ -2,10 +2,11 @@
 // e `numerico_branco` (`isNaN(faixa) || teste residual`).
 
 import type { DslCondition, ExigenciaNumericoBranco } from "../dsl-tipos.js";
+import { FAIXA, faixaDoMatch, LITERAL, OP_IGUALDADE, OP_RELACIONAL } from "../padroes.js";
 import { splitLogicalClauses, stripOuterParens } from "../texto-js.js";
 import { parseComparacaoDePosicao } from "./comparacao.js";
 
-const RELACIONAIS = /^(res\[[^\]]+\])\.substring\((\d+),\s*(\d+)\)\s*(>=|<=|>|<)\s*(?:"([^"]*)"|'([^']*)'|(\d+))$/;
+const RELACIONAIS = new RegExp(String.raw`^${FAIXA}\s*(${OP_RELACIONAL})\s*${LITERAL}$`);
 
 export function inferirIntervalo(condicao: string): DslCondition | null {
   // Uma disjunção no topo não é um intervalo; deixa para o arquétipo composto.
@@ -25,7 +26,7 @@ export function inferirIntervalo(condicao: string): DslCondition | null {
   return {
     tipo: "intervalo",
     alvo,
-    posicao: { inicio0: parseInt(inicio, 10), fim0: parseInt(fim, 10) },
+    posicao: faixaDoMatch(validas[0], 2),
     limites: validas.map((m) => ({
       operador: m[4],
       valor: m[5] ?? m[6] ?? m[7],
@@ -39,6 +40,11 @@ export function inferirIntervalo(condicao: string): DslCondition | null {
 }
 
 /** Combinações de teste residual que o fonte usa, e o que cada uma exige da faixa. */
+const ISNAN_DE_FAIXA = new RegExp(String.raw`^isNaN\(${FAIXA}\)$`);
+const RESIDUO_DE_FAIXA = new RegExp(
+  String.raw`^${FAIXA}\.replace\(\/(\\s|\\d)\/g,\s*(?:''|"")\)\.length\s*(${OP_IGUALDADE})\s*(\d+)$`
+);
+
 const EXIGENCIA_POR_RESIDUO: Record<string, ExigenciaNumericoBranco> = {
   "\\s|==|0": "numerico_preenchido",
   "\\s|!=|0": "branco",
@@ -49,14 +55,10 @@ export function inferirNumericoBranco(condicao: string): DslCondition | null {
   const partes = splitLogicalClauses(condicao, "||");
   if (partes.length !== 2) return null;
 
-  const isNaNMatch = stripOuterParens(partes[0]).match(
-    /^isNaN\((res\[[^\]]+\])\.substring\((\d+),\s*(\d+)\)\)$/
-  );
+  const isNaNMatch = stripOuterParens(partes[0]).match(ISNAN_DE_FAIXA);
   if (!isNaNMatch) return null;
 
-  const residuoMatch = stripOuterParens(partes[1]).match(
-    /^(res\[[^\]]+\])\.substring\((\d+),\s*(\d+)\)\.replace\(\/(\\s|\\d)\/g,\s*(?:''|"")\)\.length\s*(===|!==|==|!=)\s*(\d+)$/
-  );
+  const residuoMatch = stripOuterParens(partes[1]).match(RESIDUO_DE_FAIXA);
   if (!residuoMatch) return null;
 
   const [, alvo, inicio, fim] = isNaNMatch;
@@ -75,7 +77,7 @@ export function inferirNumericoBranco(condicao: string): DslCondition | null {
   return {
     tipo: "numerico_branco",
     alvo,
-    posicao: { inicio0: parseInt(inicio, 10), fim0: parseInt(fim, 10) },
+    posicao: faixaDoMatch(isNaNMatch, 2),
     exige,
     residuo: { padrao, operador, valor: parseInt(valor, 10) },
   };

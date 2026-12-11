@@ -5,7 +5,15 @@
 import type { AtribuicaoFonte } from "../ast-walker.js";
 import { ultimaExpressao } from "../digito-calculo.js";
 import type { DslCondition } from "../dsl-tipos.js";
+import { FAIXA, faixaDoMatch, IDENT, OP_CMP } from "../padroes.js";
 import { splitLogicalClauses, stripOuterParens } from "../texto-js.js";
+
+const SO_FAIXA = new RegExp(String.raw`^${FAIXA}$`);
+const SO_IDENT = new RegExp(String.raw`^${IDENT}$`);
+const COMPARACAO_QUALQUER = new RegExp(String.raw`^([^<>=!]+?)\s*(${OP_CMP})\s*([^<>=!]+)$`);
+const ENTRE_FAIXAS = new RegExp(
+  String.raw`^${FAIXA}(?:\s*([-+])\s*(\d+))?\s*(${OP_CMP})\s*${FAIXA}(?:\s*([-+])\s*(\d+))?$`
+);
 
 /** Variáveis do laço no fonte: `i` é o índice 0-based, `j` é `i + 1`. */
 const VARIAVEIS_DE_FLUXO = new Set(["i", "j"]);
@@ -31,19 +39,12 @@ function resolverLadoDaComparacao(
   if (profundidade > 4) return null;
   const expr = stripOuterParens(expressao).trim();
 
-  const faixa = expr.match(/^(res\[[^\]]+\])\.substring\((\d+),\s*(\d+)\)$/);
-  if (faixa) {
-    return {
-      tipo: "faixa",
-      alvo: faixa[1],
-      inicio0: parseInt(faixa[2], 10),
-      fim0: parseInt(faixa[3], 10),
-    };
-  }
+  const faixa = expr.match(SO_FAIXA);
+  if (faixa) return { tipo: "faixa", alvo: faixa[1], ...faixaDoMatch(faixa, 2) };
 
   if (VARIAVEIS_DE_FLUXO.has(expr)) return { tipo: "fluxo", fluxo: expr };
 
-  if (/^[A-Za-z_$][\w$]*$/.test(expr)) {
+  if (SO_IDENT.test(expr)) {
     const atribuida = ultimaExpressao(ambiente?.[expr]);
     if (!atribuida) return null;
     return resolverLadoDaComparacao(atribuida, ambiente, profundidade + 1);
@@ -64,9 +65,7 @@ export function inferirNumeroDaLinha(
   if (splitLogicalClauses(condicao, "&&").length > 1) return null;
   if (splitLogicalClauses(condicao, "||").length > 1) return null;
 
-  const comparacao = condicao.match(
-    /^([^<>=!]+?)\s*(===|!==|==|!=|>=|<=|>|<)\s*([^<>=!]+)$/
-  );
+  const comparacao = condicao.match(COMPARACAO_QUALQUER);
   if (!comparacao) return null;
 
   const [, esquerdaFonte, operador, direitaFonte] = comparacao;
@@ -123,9 +122,7 @@ export function inferirTamanhoLinha(condicao: string): DslCondition | null {
  * `a - 2 != b` (quantidade de registros descontando header e trailer).
  */
 export function inferirCoerencia(condicao: string): DslCondition | null {
-  const coerencia = condicao.match(
-    /^(res\[[^\]]+\])\.substring\((\d+),\s*(\d+)\)(?:\s*([-+])\s*(\d+))?\s*(===|!==|==|!=|>=|<=|>|<)\s*(res\[[^\]]+\])\.substring\((\d+),\s*(\d+)\)(?:\s*([-+])\s*(\d+))?$/
-  );
+  const coerencia = condicao.match(ENTRE_FAIXAS);
   if (!coerencia) return null;
 
   const [, alvoA, a1, b1, sinalA, deltaA, operador, alvoB, a2, b2, sinalB, deltaB] =
@@ -142,10 +139,10 @@ export function inferirCoerencia(condicao: string): DslCondition | null {
   return {
     tipo: "coerencia_registro",
     alvo: alvoA,
-    posicao: { inicio0: parseInt(a1, 10), fim0: parseInt(b1, 10) },
+    posicao: faixaDoMatch(coerencia, 2),
     operador,
     outro: alvoB,
-    posicao_outro: { inicio0: parseInt(a2, 10), fim0: parseInt(b2, 10) },
+    posicao_outro: faixaDoMatch(coerencia, 8),
     ajuste,
     ajuste_outro: ajusteOutro,
   };
