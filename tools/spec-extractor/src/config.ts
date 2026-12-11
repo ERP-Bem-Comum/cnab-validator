@@ -23,6 +23,18 @@ export const MAPEAMENTO_FUNCOES = {
   retorno_multipag_folha240: "retorno-multipag",
 } satisfies Record<string, (typeof LAYOUTS_DO_CICLO)[number]>;
 
+export type NomeDeFuncao = keyof typeof MAPEAMENTO_FUNCOES;
+export type NomeDeLayout = (typeof LAYOUTS_DO_CICLO)[number];
+
+/**
+ * As funções do fonte que o ciclo extrai, com o layout de cada uma, na ordem de
+ * `MAPEAMENTO_FUNCOES`. `Object.entries` perde o tipo das chaves; este é o único
+ * lugar que o recupera, para quem itera não precisar de cast.
+ */
+export const FUNCOES_DO_CICLO = (
+  Object.entries(MAPEAMENTO_FUNCOES) as [NomeDeFuncao, NomeDeLayout][]
+).filter(([, layout]) => LAYOUTS_DO_CICLO.includes(layout));
+
 /**
  * Como o fonte expressa o que precisa ser extraído.
  *
@@ -38,7 +50,7 @@ export const MODO_POR_FUNCAO = {
   validarDadosFolha240: "regras",
   validarDadosFolha200: "regras",
   retorno_multipag_folha240: "tabelas",
-} satisfies Record<keyof typeof MAPEAMENTO_FUNCOES, "regras" | "tabelas">;
+} satisfies Record<NomeDeFuncao, "regras" | "tabelas">;
 
 export interface LayoutMetadata {
   nome: string;
@@ -46,7 +58,7 @@ export interface LayoutMetadata {
   tamanhos_linha: number[];
 }
 
-export const LAYOUTS: Record<(typeof LAYOUTS_DO_CICLO)[number], LayoutMetadata> = {
+export const LAYOUTS: Record<NomeDeLayout, LayoutMetadata> = {
   "cobranca-remessa": { nome: "Cobrança — Remessa", tipo: "remessa", tamanhos_linha: [240, 400] },
   multipag: { nome: "Multipag", tipo: "remessa", tamanhos_linha: [240] },
   "folha-pagamento": { nome: "Folha de Pagamento", tipo: "remessa", tamanhos_linha: [200, 240] },
@@ -80,4 +92,4 @@ export const FAMILIA_POR_FUNCAO = {
   validarDadosFolha240: "cnab240",
   validarDadosFolha200: "cnab200",
   retorno_multipag_folha240: "cnab240",
-} satisfies Record<keyof typeof MAPEAMENTO_FUNCOES, FamiliaLayout>;
+} satisfies Record<NomeDeFuncao, FamiliaLayout>;
