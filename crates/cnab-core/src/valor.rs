@@ -28,13 +28,7 @@ impl Valor {
     pub fn como_numero(&self) -> f64 {
         match self {
             Valor::Numero(n) => *n,
-            Valor::Booleano(b) => {
-                if *b {
-                    1.0
-                } else {
-                    0.0
-                }
-            }
+            Valor::Booleano(b) => f64::from(u8::from(*b)),
             Valor::Texto(s) => numero_js(s),
         }
     }
@@ -144,12 +138,10 @@ fn formatar_numero(n: f64) -> String {
 /// Texto contra texto compara texto. Qualquer mistura com número converte os
 /// dois lados — é o coração da comparação frouxa.
 pub fn igual_js(a: &Valor, b: &Valor) -> bool {
-    match (a.e_texto(), b.e_texto()) {
-        (true, true) => a.como_texto() == b.como_texto(),
-        _ => {
-            let (x, y) = (a.como_numero(), b.como_numero());
-            x == y
-        }
+    if a.e_texto() && b.e_texto() {
+        a.como_texto() == b.como_texto()
+    } else {
+        a.como_numero() == b.como_numero()
     }
 }
 
@@ -160,20 +152,15 @@ pub fn igual_js(a: &Valor, b: &Valor) -> bool {
 /// numérico, os dois viram número, e `NaN` faz qualquer relacional ser falso.
 pub fn relacional_js(operador: &str, a: &Valor, b: &Valor) -> bool {
     if a.e_texto() && b.e_texto() {
-        let (x, y) = (a.como_texto(), b.como_texto());
-        return match operador {
-            "<" => x < y,
-            ">" => x > y,
-            "<=" => x <= y,
-            ">=" => x >= y,
-            _ => false,
-        };
+        return ordem(operador, &a.como_texto(), &b.como_texto());
     }
+    // `NaN` faz qualquer relacional ser falso, e é o que o `PartialOrd` de f64
+    // já entrega.
+    ordem(operador, &a.como_numero(), &b.como_numero())
+}
 
-    let (x, y) = (a.como_numero(), b.como_numero());
-    if x.is_nan() || y.is_nan() {
-        return false;
-    }
+/// O relacional `operador` entre dois valores do mesmo tipo.
+fn ordem<T: PartialOrd>(operador: &str, x: &T, y: &T) -> bool {
     match operador {
         "<" => x < y,
         ">" => x > y,
