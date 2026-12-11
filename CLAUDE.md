@@ -9,9 +9,12 @@ regras extraídas automaticamente (via AST) dos assets JavaScript públicos do v
 — e não um wrapper sobre o JS original.
 
 **Estado atual: Fase 0 fechada, Fase 1 em andamento.** Existem o extrator (`tools/spec-extractor/`,
-Bun + TypeScript), os specs JSON que ele gera (`tools/specs/`) e três crates Rust:
+Bun + TypeScript), os specs JSON que ele gera (`tools/specs/`) e os crates Rust:
 `crates/cnab-specs` (o consumidor do contrato), `crates/cnab-core` (o motor, em paridade verificada
-com o runner TS) e `crates/cnab-validator-api` (a API HTTP). `cnab-validator-cli` ainda **não**
+com o runner TS), `crates/cnab-retorno` (o gerador de retorno), `crates/cnab-validator-api` (a API
+HTTP) e `crates/cnab-testes` (dev-only, `publish = false`: `raiz()`, `catalogo()` e `corpus()` para
+os testes de integração de todos os crates — helper de teste novo vai para lá, não para uma cópia
+local). `cnab-validator-cli` ainda **não**
 existe; o design está em `docs/superpowers/specs/2026-08-18-validador-cnab-bradesco-design.md`.
 
 Layouts do ciclo atual: `cobranca-remessa`, `multipag`, `folha-pagamento`, `retorno-multipag`.
@@ -50,7 +53,7 @@ cargo fmt --all
 ```
 
 `crates/cnab-specs` é o **consumidor do contrato**, não um validador: carrega `tools/specs/` em
-structs e falha alto quando o JSON não casa. Duas escolhas que sustentam isso e não devem ser
+structs e falha alto quando o JSON não casa. Três escolhas que sustentam isso e não devem ser
 afrouxadas sem decisão explícita:
 
 - **`deny_unknown_fields` em todas as structs.** Campo novo publicado pelo extrator quebra a carga do
@@ -58,6 +61,15 @@ afrouxadas sem decisão explícita:
   que o validador oficial usa.
 - **Nenhuma variante "desconhecida"** em `Condicao` nem em `VariavelDaGuarda`. Arquétipo novo faz a
   carga falhar, pela mesma razão que o runner reporta *não avaliada* em vez de aprovar.
+- **`operador` é o enum fechado `Operador`** (`==`, `!=`, `===`, `!==`, `<`, `<=`, `>`, `>=`), lido
+  por `serde(try_from = "String")` — o texto vem de `FromStr`/`Display`, sem `rename` por variante.
+  Operador desconhecido falha na **carga**, e por isso `comparar` é total (`bool`, não
+  `Option<bool>`): o motor nunca recebe um operador que não sabe aplicar.
+
+O cálculo do dígito (`base`, `modulo`, `dobra`, `resultado`) se repete em `Condicao::DigitoVerificador`
+e nas duas variantes de `VariavelDaGuarda`. Ele chega ao motor como `Calculo<'a>`, uma **visão
+emprestada** (`Condicao::calculo()`, `VariavelDaGuarda::calculo()`), e não por `#[serde(flatten)]`:
+`flatten` é incompatível com `deny_unknown_fields`.
 
 Os nomes dos tipos seguem o JSON, em português: traduzir criaria um segundo vocabulário para as
 mesmas coisas. Nenhuma variante precisa de `#[serde(rename)]` — `rename_all = "snake_case"` dá conta
@@ -134,7 +146,11 @@ o espelho do runner TS, e é isso que sustenta a paridade:
   `0x1f` e `Infinity` viram `NaN` de propósito, porque não existem em arquivo CNAB e aceitá-los
   abriria divergência onde o fonte nunca chega.
 - `src/expressao.rs` avalia as guardas, com curto-circuito de `&&` e `||`, e recusa o que não
-  reconhece.
+  reconhece. É descida recursiva: uma função por construção (`ler_string`, `ler_numero`, `atomo`…) e
+  `espiar`/`avancar` para consumir tokens.
+- `src/condicao.rs` tem uma função `avaliar_<arquétipo>` por braço; `avaliar_condicao` é só o
+  despacho. A convenção do laço — `i`, `j = i + 1` e as variáveis do ambiente — mora num lugar só,
+  `Contexto::fluxo`, usado por `res[...]`, por `numero_da_linha` e pelas guardas.
 - **Paridade:** `bun run paridade` congela o relatório do runner em `tools/paridade/<layout>/`, e
   `crates/cnab-core/tests/paridade.rs` compara achado a achado e recusa a recusa. Do lado Bun,
   `tests/paridade.test.ts` falha se o congelado sair de sincronia com o runner. Mudou o
@@ -166,11 +182,19 @@ Pipeline linear, um módulo por etapa (`tools/spec-extractor/src/`):
 downloader.ts     HTML + .js do validador; extrai <script src> e scripts inline (com lineOffset)
 inline-parser.ts  AST (acorn) → índice de funções nomeadas por nome
 ast-walker.ts     percorre o corpo da função-alvo, transforma IfStatement + mensagem em RawRule
-rule-mapper.ts    RawRule → DslRule (classifica a condição em um dos arquétipos da DSL)
+rule-mapper.ts    RawRule → DslRule: mapToDsl (posições/colunas) e a classificação composta
+  matchers/       os arquétipos simples, na lista ordenada MATCHERS (a ordem é o contrato)
+  digito-calculo.ts  resolve o cálculo do dígito a partir do ambiente do walker
 spec-generator.ts DslRule[] → tools/specs/index.json + tools/specs/layouts/<layout>.json
 index.ts          orquestração: main() (com I/O) e runPipeline() (pura)
 config.ts         URL do validador, layouts do ciclo, MAPEAMENTO_FUNCOES, metadados de layout
 ```
+
+De apoio: `dsl-tipos.ts` (os tipos do contrato — `DslCondition`, `CondicaoDe<T>`, `Posicao`),
+`texto-js.ts` (leitura textual do fonte: `splitLogicalClauses`, `stripOuterParens`…), `padroes.ts`
+(os fragmentos de regex `FAIXA`, `IDENT`, `OP_CMP`, compartilhados em vez de reescritos) e `spec-io.ts`
+(`carregarRegras`, `escreverJson`, `metaDoLayout`). O `rule-mapper.ts` re-exporta os tipos, então
+quem importa de lá continua funcionando.
 
 O fonte tem **duas formas**, e o pipeline tem um modo para cada — `MODO_POR_FUNCAO` em `config.ts`
 decide qual roda:
@@ -203,7 +227,9 @@ Pontos que só ficam claros lendo vários arquivos juntos:
 
 - **`config.ts` é a fonte da verdade do escopo.** Adicionar layout = adicionar entrada em
   `LAYOUTS_DO_CICLO`, `MAPEAMENTO_FUNCOES` (função JS → layout) e `LAYOUTS`. O `spec-generator` falha
-  em layout desconhecido; o `index.ts` ignora função fora de `LAYOUTS_DO_CICLO`.
+  em layout desconhecido; o `index.ts` só percorre `FUNCOES_DO_CICLO`, que filtra
+  `MAPEAMENTO_FUNCOES` por `LAYOUTS_DO_CICLO` e devolve os pares já tipados (`NomeDeFuncao`,
+  `NomeDeLayout`) — é o único lugar que recupera o tipo das chaves, sem cast.
 - **O que vira regra é decidido por duas evidências independentes** (`isNoise`): a mensagem cita
   linha **e** coluna, **ou** o texto traz um indicativo de erro. Nenhuma basta sozinha — o fonte tem
   regra que não cita coluna (comprimento do registro) e regra cujo texto não usa palavra de erro
@@ -252,7 +278,8 @@ variantes de `DslCondition` quebra `cnab-specs`. Invariantes:
   `digito_verificador`, `coerencia_registro`, `numero_da_linha`, `tamanho_linha`, `disjuncao`,
   `conjuncao`, `custom`. `custom` é o escape hatch
   — regra que não casa com nenhum matcher cai nele com `condicao_original` preservada. Aumentar a
-  cobertura = adicionar matcher em `inferirCondicao`, sempre mantendo `condicao_original` intacta.
+  cobertura = adicionar um matcher em `matchers/` e inseri-lo em `MATCHERS` (`matchers/index.ts`) na
+  posição certa — o primeiro que reconhece vence —, sempre mantendo `condicao_original` intacta.
 - `comparacao` (`estrita` | `frouxa`) existe em `literal_fixo` e `dominio` e **não é decoração**: o
   fonte compara o resultado de `substring()` — sempre string — ora contra literal entre aspas, ora
   contra literal numérico, e no segundo caso o JavaScript coage os tipos (`" 1"` passa como `01`). Um
@@ -289,7 +316,7 @@ variantes de `DslCondition` quebra `cnab-specs`. Invariantes:
   ele a condição é só `qtde_reg != qtde_linha`, que não diz nada, e a regra fica em `custom`. `fluxo`
   é a expressão a que o lado direito se resolve (`j`, que vale `i + 1`, logo o número 1-based da
   linha corrente) e `variavel` é o nome que a condição escreve. O motor resolve `fluxo` pelo mesmo
-  caminho que já resolve `res[j]`: a convenção do laço é uma só, e publicá-la aqui como número
+  caminho que já resolve `res[j]` (`Contexto::fluxo`): a convenção do laço é uma só, e publicá-la aqui como número
   abriria espaço para as duas divergirem. A comparação é numérica — o fonte compara texto com número.
 - `intervalo` cobre a comparação relacional (`>`, `>=`, `<`, `<=`) contra literal; vários limites
   sobre a mesma faixa descrevem um intervalo, como o `>= 'a' && <= 'z'` que o fonte usa para rejeitar
@@ -327,7 +354,7 @@ variantes de `DslCondition` quebra `cnab-specs`. Invariantes:
   completa (guardas + teste) e existe para rastreabilidade; `condicao_guarda` são só os `if` externos;
   `condicao_propria` é o teste que emite a mensagem — **é ela que a DSL classifica e de onde saem as
   posições**. Classificar pela conjunção completa faz a guarda mais externa ditar as colunas da regra.
-  A exceção é a **fusão de cadeia**: `inferirDominio` roda primeiro sobre `condicao_original`, porque
+  A exceção é a **fusão de cadeia**, o primeiro item de `MATCHERS`: roda antes sobre `condicao_original`, porque
   o fonte expressa domínio negado encadeando um `if` por valor sobre a mesma posição, com uma única
   mensagem no nível mais interno. Sem essa tentativa antes, a cadeia vira uma regra `literal_fixo` de
   um valor só e o domínio se perde.

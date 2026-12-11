@@ -45,7 +45,7 @@ cd tools/spec-extractor && bun run typecheck && bun test && bun run reproduce \
 
 ## Fora do escopo (correção, commit `fix:` próprio)
 
-- [ ] `POST /retorno` cru declara `charset=iso-8859-1` e envia a `String` em UTF-8
+- [x] `POST /retorno` cru declara `charset=iso-8859-1` e envia a `String` em UTF-8
   (`crates/cnab-validator-api/src/lib.rs:229`): acento na remessa vira 2 bytes e desloca as colunas
   seguintes do retorno. Codificar a saída de volta em latin-1, com teste de remessa acentuada.
 
@@ -53,30 +53,30 @@ cd tools/spec-extractor && bun run typecheck && bun test && bun run reproduce \
 
 Do mecânico ao estrutural.
 
-- [ ] **R1. Pequenos do clippy:** `map_or`, closures redundantes, `impl Parser<'_, '_>`,
+- [x] **R1. Pequenos do clippy:** `map_or`, closures redundantes, `impl Parser<'_, '_>`,
   `Some(erro.0)` sem clone, `BTreeSet<&str>`, literais em teste.
-- [ ] **R2. Delimitador de linha** (`api/arquivo.rs:71-99`): contagem por `matches` no lugar do laço manual.
-- [ ] **R3. `aplicar_spec`** (`core/lib.rs`): `alvo_da_regra()` único; `linhas_da_regra` devolve `Range`.
-- [ ] **R4. API** (`api/lib.rs`): `Estado::layout()`; `Erro::novo()`; `tamanhos_linha` do próprio `Layout`
+- [x] **R2. Delimitador de linha** (`api/arquivo.rs:71-99`): contagem por `matches` no lugar do laço manual.
+- [x] **R3. `aplicar_spec`** (`core/lib.rs`): `alvo_da_regra()` único; `linhas_da_regra` devolve `Range`.
+- [x] **R4. API** (`api/lib.rs`): `Estado::layout()`; `Erro::novo()`; `tamanhos_linha` do próprio `Layout`
   (conferido igual ao índice nos 4 layouts); `validar` devolve `Json<Veredito>`.
-- [ ] **R5. `serde(default)` no container** de `Cenario` e `ParametrosRetorno`.
-- [ ] **R6. Retorno** (`retorno/lib.rs`): `gerar` quebrado em `validar_cenario` + `codigos_da_linha`
+- [x] **R5. `serde(default)` no container** de `Cenario` e `ParametrosRetorno`.
+- [x] **R6. Retorno** (`retorno/lib.rs`): `gerar` quebrado em `validar_cenario` + `codigos_da_linha`
   (sem clones); `||` redundante; `conferir` com `zip`; `sobrescrever()` comum a `escrever` e
   `marcar_como_retorno`; `Posicao::largura()`; `TipoRegistro` local no lugar de `&'static str`.
-- [ ] **R7. `relacional_js`** com `ordem<T: PartialOrd>`. **Não** tocar `numero_js`, `parece_decimal`,
+- [x] **R7. `relacional_js`** com `ordem<T: PartialOrd>`. **Não** tocar `numero_js`, `parece_decimal`,
   `formatar_numero`.
-- [ ] **R8. `avaliar_condicao`** (136 linhas): uma função por arquétipo; `Calculo<'a>` como visão
+- [x] **R8. `avaliar_condicao`** (136 linhas): uma função por arquétipo; `Calculo<'a>` como visão
   emprestada de `base/modulo/dobra/resultado` (sem `serde(flatten)`, incompatível com
   `deny_unknown_fields`) — some com os acessores de `VariavelDaGuarda`.
-- [ ] **R9. Convenção `i`/`j`** num só lugar: `Contexto::fluxo()`, usado por `expressao.rs` e `condicao.rs`.
-- [ ] **R10. Tokenizador/parser** (`expressao.rs`): `ler_string/ler_regex/ler_numero/ler_nome`;
+- [x] **R9. Convenção `i`/`j`** num só lugar: `Contexto::fluxo()`, usado por `expressao.rs` e `condicao.rs`.
+- [x] **R10. Tokenizador/parser** (`expressao.rs`): `ler_string/ler_regex/ler_numero/ler_nome`;
   `Token::Simbolo(&'static str)`; `espiar()`/`avancar()`; `atomo()` comum a `primario` e
   `termo_aritmetico`. **Não** tocar o curto-circuito nem `pular_operando`.
-- [ ] **R11 (decisão). Operador como enum** com `serde(try_from)`: `comparar` passa a ser total. Muda
+- [x] **R11 (decisão). Operador como enum** com `serde(try_from)`: `comparar` passa a ser total. Muda
   comportamento num caso: operador desconhecido no spec passa de *não avaliada* a **falha na carga**
   — mesma linha de `deny_unknown_fields`.
-- [ ] **R12 (decisão). `thiserror`** nos três tipos de erro manuais (~50 linhas). Única dependência nova.
-- [ ] **R13 (decisão). Crate dev-only `cnab-testes`** com `raiz()`, `catalogo()`, `corpus()` — hoje
+- [x] **R12 (decisão). `thiserror`** nos três tipos de erro manuais (~50 linhas). Única dependência nova.
+- [x] **R13 (decisão). Crate dev-only `cnab-testes`** com `raiz()`, `catalogo()`, `corpus()` — hoje
   repetidos nos 4 `tests/`.
 
 **Não mexer:** `Condicao::alvo()/tipo()` (o `match` é o contrato; macro esconderia), `flatten` em
@@ -85,28 +85,28 @@ aberta), a taxonomia de registro de `expressao::contexto_de_linha` (transcriçã
 
 ## TypeScript (`tools/spec-extractor/src/`)
 
-- [ ] **T1.** Apagar `posicaoPropria` morta (`rule-mapper.ts:648`) e o re-export sem uso de `runner/condicao.ts:293`.
-- [ ] **T2. Tipos nomeados:** `ParcelaBase`, `FaixaDeResto`, `Posicao` (data clump com 14 ocorrências),
+- [x] **T1.** Apagar `posicaoPropria` morta (`rule-mapper.ts:648`) e o re-export sem uso de `runner/condicao.ts:293`.
+- [x] **T2. Tipos nomeados:** `ParcelaBase`, `FaixaDeResto`, `Posicao` (data clump com 14 ocorrências),
   `CondicaoDe<T>` no lugar dos `Extract<…>` repetidos.
-- [ ] **T3. `ast-walker`:** apagar `visitWithGuard`; os três ramos do `alternate` viram um; `ordem: number`.
-- [ ] **T4. `inferirParte`** reaproveita `inferirCondicao`; inline de `inferirDisjuncao`.
-- [ ] **T5. Partir `rule-mapper.ts`** (1.536 linhas) por Move Function, com re-exports:
+- [x] **T3. `ast-walker`:** apagar `visitWithGuard`; os três ramos do `alternate` viram um; `ordem: number`.
+- [x] **T4. `inferirParte`** reaproveita `inferirCondicao`; inline de `inferirDisjuncao`.
+- [x] **T5. Partir `rule-mapper.ts`** (1.536 linhas) por Move Function, com re-exports:
   `dsl-tipos.ts`, `texto-js.ts`, `digito-calculo.ts`, `matchers/`; o `rule-mapper.ts` fica com
   `mapToDsl` + `inferirCondicao` (~250 linhas).
-- [ ] **T6. `inferirCondicaoSimples`** vira lista ordenada `MATCHERS` (Chain of Responsibility como
+- [x] **T6. `inferirCondicaoSimples`** vira lista ordenada `MATCHERS` (Chain of Responsibility como
   array de funções). Os dois primeiros itens preservam a **fusão de cadeia**; a ordem é o contrato.
-- [ ] **T7. `mapToDsl`:** `normalizarFaixa()` e `posicaoPublicada()` (recebendo `colunas`, preservando a
+- [x] **T7. `mapToDsl`:** `normalizarFaixa()` e `posicaoPublicada()` (recebendo `colunas`, preservando a
   ordem das chaves do JSON).
-- [ ] **T8. Regex:** `padroes.ts` com `FAIXA`, `IDENT`, `OP_CMP` e `faixaDoMatch()`; teste descartável
+- [x] **T8. Regex:** `padroes.ts` com `FAIXA`, `IDENT`, `OP_CMP` e `faixaDoMatch()`; teste descartável
   comparando `.source` antes/depois.
-- [ ] **T9.** `lerFaixaComFuncao()` e `resolverDigitoCalculado()` (duplicações do cálculo de dígito).
-- [ ] **T10. I/O compartilhado:** `spec-io.ts` (`carregarRegras`, `escreverJson`, `metaDoLayout`) no
+- [x] **T9.** `lerFaixaComFuncao()` e `resolverDigitoCalculado()` (duplicações do cálculo de dígito).
+- [x] **T10. I/O compartilhado:** `spec-io.ts` (`carregarRegras`, `escreverJson`, `metaDoLayout`) no
   lugar das cópias em `golden.ts`, `paridade.ts`, `spec-generator.ts`, `index.ts`.
-- [ ] **T11. Runner:** `naoSuportadoComoNull()`; `disjuncao`/`conjuncao` num case; `linhaRelatada` uma vez.
-- [ ] **T12. `runPipeline`:** `processarTabelas()`/`processarRegras()`; laço único em
+- [x] **T11. Runner:** `naoSuportadoComoNull()`; `disjuncao`/`conjuncao` num case; `linhaRelatada` uma vez.
+- [x] **T12. `runPipeline`:** `processarTabelas()`/`processarRegras()`; laço único em
   `buildFunctionIndex`. **Cuidado:** só o ramo `tabelas` faz `rulesByLayout[layout] ??= []`, e isso
   define a ordem dos layouts no `index.json`.
-- [ ] **T13 (decisão).** Cálculo de dígito comum entre `digito-verificador.ts` e o runner — hoje
+- [ ] **T13 (decisão — fora deste ciclo).** Cálculo de dígito comum entre `digito-verificador.ts` e o runner — hoje
   divergem em operador desconhecido (`false` × erro). Unificar exige escolher um; não pode morar no
   runner.
 
