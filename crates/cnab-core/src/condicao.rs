@@ -442,7 +442,7 @@ mod testes {
         };
         let arquivo: Vec<String> = ["", "", "", "", "", "000006"]
             .iter()
-            .map(|l| l.to_string())
+            .map(ToString::to_string)
             .collect();
         assert_eq!(
             avaliar_condicao(&condicao, &Contexto::novo(&arquivo, 5)),

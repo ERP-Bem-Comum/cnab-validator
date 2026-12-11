@@ -28,8 +28,8 @@ fn remessa() -> Vec<String> {
 
 fn cenario(padrao: &[&str], envelope: &[&str]) -> Cenario {
     Cenario {
-        padrao: padrao.iter().map(|s| s.to_string()).collect(),
-        envelope: envelope.iter().map(|s| s.to_string()).collect(),
+        padrao: padrao.iter().map(ToString::to_string).collect(),
+        envelope: envelope.iter().map(ToString::to_string).collect(),
         por_linha: BTreeMap::new(),
         ..Cenario::default()
     }

@@ -18,7 +18,7 @@ pub mod valor;
 
 use std::collections::BTreeMap;
 
-use cnab_specs::{Colunas, Regra};
+use cnab_specs::{Colunas, Condicao, Regra};
 use serde::{Deserialize, Serialize};
 
 use crate::condicao::{avaliar_condicao, resolver_indice, resolver_variaveis};
@@ -109,18 +109,14 @@ pub fn aplicar_spec(regras: &[Regra], linhas: &[String]) -> Relatorio {
                     Ok(false) => continue,
                     Ok(true) => {}
                     Err(erro) => {
-                        registrar(
-                            regra,
-                            MotivoNaoAvaliada::GuardaNaoAvaliavel,
-                            Some(erro.0.clone()),
-                        );
+                        registrar(regra, MotivoNaoAvaliada::GuardaNaoAvaliavel, Some(erro.0));
                         continue;
                     }
                 }
             }
 
             let Some(resultado) = avaliar_condicao(&regra.condicao, &ctx) else {
-                let motivo = if matches!(regra.condicao, cnab_specs::Condicao::Custom { .. }) {
+                let motivo = if matches!(regra.condicao, Condicao::Custom { .. }) {
                     MotivoNaoAvaliada::CondicaoCustom
                 } else {
                     MotivoNaoAvaliada::CondicaoIncompleta
@@ -129,7 +125,7 @@ pub fn aplicar_spec(regras: &[Regra], linhas: &[String]) -> Relatorio {
                 continue;
             };
 
-            avaliadas.insert(regra.id.clone());
+            avaliadas.insert(regra.id.as_str());
             if resultado {
                 let linha = linha_relatada(regra, i);
                 achados.push(Achado {
@@ -156,11 +152,7 @@ pub fn aplicar_spec(regras: &[Regra], linhas: &[String]) -> Relatorio {
 /// avaliada uma vez só — o fonte a escreve fora do laço, e repeti-la por linha
 /// produziria o mesmo achado N vezes.
 fn linhas_da_regra(regra: &Regra, linhas: &[String]) -> Vec<usize> {
-    let alvo = regra
-        .registro_alvo
-        .first()
-        .map(String::as_str)
-        .unwrap_or("res[0]");
+    let alvo = regra.registro_alvo.first().map_or("res[0]", String::as_str);
     if let Some(fixo) = indice_fixo(alvo) {
         return vec![fixo];
     }
@@ -174,11 +166,7 @@ fn indice_fixo(alvo: &str) -> Option<usize> {
 
 /// A linha que a mensagem reporta é a do alvo, que nem sempre é a linha corrente.
 fn linha_relatada(regra: &Regra, i: usize) -> usize {
-    let alvo = regra
-        .registro_alvo
-        .first()
-        .map(String::as_str)
-        .unwrap_or("res[0]");
+    let alvo = regra.registro_alvo.first().map_or("res[0]", String::as_str);
     let vazio: Vec<String> = Vec::new();
     let ctx = Contexto::novo(&vazio, i);
     match resolver_indice(alvo, &ctx) {

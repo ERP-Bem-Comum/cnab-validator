@@ -47,10 +47,7 @@ impl<'a> Contexto<'a> {
         if indice < 0 {
             return "";
         }
-        self.linhas
-            .get(indice as usize)
-            .map(String::as_str)
-            .unwrap_or("")
+        self.linhas.get(indice as usize).map_or("", String::as_str)
     }
 }
 
@@ -190,7 +187,7 @@ struct Parser<'a, 'ctx> {
     ctx: &'a Contexto<'ctx>,
 }
 
-impl<'a, 'ctx> Parser<'a, 'ctx> {
+impl Parser<'_, '_> {
     fn avaliar(&mut self) -> Result<Valor, ExpressaoNaoSuportada> {
         let valor = self.ou()?;
         if self.pos < self.tokens.len() {
@@ -522,7 +519,7 @@ mod testes {
     use super::*;
 
     fn linhas(v: &[&str]) -> Vec<String> {
-        v.iter().map(|s| s.to_string()).collect()
+        v.iter().map(ToString::to_string).collect()
     }
 
     #[test]
@@ -560,7 +557,7 @@ mod testes {
         // `Header_arquivo < i > Trailer_arquivo` é `(bool < i) > bool`, com duas
         // coerções: as variáveis são booleanas sobre a linha corrente.
         let l = linhas(&[
-            "23700000000000000".to_string().as_str(),
+            "23700000000000000",
             "23710000000000000",
             "23730000000000000",
             "237999990000000000",
