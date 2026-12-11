@@ -9,12 +9,10 @@ use std::path::PathBuf;
 
 use cnab_specs::{Catalogo, Condicao, Operador, TipoLayout, VariavelDaGuarda};
 
-fn specs_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tools/specs")
-}
+use cnab_testes::{catalogo, raiz};
 
-fn catalogo() -> Catalogo {
-    Catalogo::carregar(specs_dir()).expect("os specs versionados têm de casar com o contrato")
+fn specs_dir() -> PathBuf {
+    raiz().join("tools/specs")
 }
 
 #[test]

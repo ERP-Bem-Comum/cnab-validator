@@ -5,30 +5,17 @@
 //! validador oficial é assunto do golden e da paridade; repetir aquilo aqui
 //! duplicaria o oráculo sem acrescentar cobertura.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use cnab_specs::Catalogo;
+use cnab_testes::corpus;
 use serde_json::Value;
 use tower::ServiceExt;
 
-fn raiz() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
 fn catalogo() -> Arc<Catalogo> {
-    Arc::new(Catalogo::carregar(raiz().join("tools/specs")).expect("specs versionados"))
-}
-
-fn corpus(arquivo: &str) -> Vec<u8> {
-    std::fs::read(
-        raiz()
-            .join("tools/spec-extractor/tests/fixtures/corpus")
-            .join(arquivo),
-    )
-    .unwrap_or_else(|e| panic!("corpus {arquivo}: {e}"))
+    Arc::new(cnab_testes::catalogo())
 }
 
 async fn post(caminho: &str, corpo: Vec<u8>) -> (StatusCode, Value) {

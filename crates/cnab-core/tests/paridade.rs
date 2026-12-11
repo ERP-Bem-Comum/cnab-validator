@@ -12,10 +12,10 @@
 //! dois lados está certo.
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use cnab_core::{Achado, MotivoNaoAvaliada, aplicar_spec, separar_linhas};
-use cnab_specs::Catalogo;
+use cnab_testes::{catalogo, corpus, raiz};
 use serde::Deserialize;
 
 const LAYOUT: &str = "multipag";
@@ -37,10 +37,6 @@ struct NaoAvaliadaEsperada {
     ocorrencias: usize,
     #[allow(dead_code)]
     detalhe: Option<String>,
-}
-
-fn raiz() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
 fn esperados() -> Vec<RelatorioEsperado> {
@@ -67,19 +63,13 @@ fn esperados() -> Vec<RelatorioEsperado> {
 }
 
 fn linhas_do_corpus(arquivo: &str) -> Vec<String> {
-    let caminho: PathBuf = raiz()
-        .join("tools/spec-extractor/tests/fixtures/corpus")
-        .join(arquivo);
-    separar_linhas(&ler(&caminho))
-}
-
-fn ler(caminho: &Path) -> String {
-    std::fs::read_to_string(caminho).unwrap_or_else(|erro| panic!("{}: {erro}", caminho.display()))
+    let texto: String = corpus(arquivo).iter().map(|b| char::from(*b)).collect();
+    separar_linhas(&texto)
 }
 
 #[test]
 fn os_dois_motores_acusam_os_mesmos_achados() {
-    let catalogo = Catalogo::carregar(raiz().join("tools/specs")).expect("specs versionados");
+    let catalogo = catalogo();
     let layout = catalogo.layout(LAYOUT).expect("layout do ciclo");
 
     for esperado in esperados() {
@@ -109,7 +99,7 @@ fn os_dois_motores_acusam_os_mesmos_achados() {
 
 #[test]
 fn os_dois_motores_recusam_as_mesmas_regras_pelo_mesmo_motivo() {
-    let catalogo = Catalogo::carregar(raiz().join("tools/specs")).expect("specs versionados");
+    let catalogo = catalogo();
     let layout = catalogo.layout(LAYOUT).expect("layout do ciclo");
 
     for esperado in esperados() {
@@ -164,7 +154,7 @@ fn o_defeito_conhecido_do_corpus_e_reprovado_pelo_motor() {
     // Não é redundante com a paridade: fixa o que o gate precisa pegar, para que
     // uma regressão apareça como "o motor parou de pegar a câmara", e não como
     // uma diferença numérica contra um arquivo de referência.
-    let catalogo = Catalogo::carregar(raiz().join("tools/specs")).expect("specs versionados");
+    let catalogo = catalogo();
     let layout = catalogo.layout(LAYOUT).expect("layout do ciclo");
 
     let linhas = linhas_do_corpus("multipag-camara-invalida.txt");
@@ -186,7 +176,7 @@ fn o_defeito_conhecido_do_corpus_e_reprovado_pelo_motor() {
 
 #[test]
 fn arquivo_correto_nao_produz_achado() {
-    let catalogo = Catalogo::carregar(raiz().join("tools/specs")).expect("specs versionados");
+    let catalogo = catalogo();
     let layout = catalogo.layout(LAYOUT).expect("layout do ciclo");
 
     let linhas = linhas_do_corpus("multipag-correto.txt");

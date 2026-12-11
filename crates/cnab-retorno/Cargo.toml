@@ -13,5 +13,6 @@ serde.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+cnab-testes = { path = "../cnab-testes" }
 serde_json.workspace = true
 cnab-core = { path = "../cnab-core" }

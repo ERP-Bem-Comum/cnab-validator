@@ -92,6 +92,7 @@ name = "cnab-core"
 version = "0.1.0"
 dependencies = [
  "cnab-specs",
+ "cnab-testes",
  "serde",
  "serde_json",
  "thiserror",
@@ -103,6 +104,7 @@ version = "0.1.0"
 dependencies = [
  "cnab-core",
  "cnab-specs",
+ "cnab-testes",
  "serde",
  "serde_json",
  "thiserror",
@@ -112,9 +114,17 @@ dependencies = [
 name = "cnab-specs"
 version = "0.1.0"
 dependencies = [
+ "cnab-testes",
  "serde",
  "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "cnab-testes"
+version = "0.1.0"
+dependencies = [
+ "cnab-specs",
 ]
 
 [[package]]
@@ -125,6 +135,7 @@ dependencies = [
  "cnab-core",
  "cnab-retorno",
  "cnab-specs",
+ "cnab-testes",
  "serde",
  "serde_json",
  "tokio",

@@ -1,29 +1,20 @@
 //! O gerador sobre o catálogo versionado e o corpus real.
 
-use std::collections::BTreeMap;
-use std::path::PathBuf;
-
 use cnab_retorno::{Cenario, ErroDeGeracao, campo_de_ocorrencias, gerar};
 use cnab_specs::{Catalogo, Layout};
-
-fn raiz() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-fn catalogo() -> Catalogo {
-    Catalogo::carregar(raiz().join("tools/specs")).expect("specs versionados")
-}
+use cnab_testes::{catalogo, corpus, raiz};
+use std::collections::BTreeMap;
 
 fn retorno(c: &Catalogo) -> &Layout {
     c.layout("retorno-multipag").expect("layout de retorno")
 }
 
 fn remessa() -> Vec<String> {
-    let bytes = std::fs::read(
-        raiz().join("tools/spec-extractor/tests/fixtures/corpus/multipag-correto.txt"),
-    )
-    .expect("corpus");
-    cnab_core::separar_linhas(&bytes.iter().map(|b| *b as char).collect::<String>())
+    let texto: String = corpus("multipag-correto.txt")
+        .iter()
+        .map(|b| char::from(*b))
+        .collect();
+    cnab_core::separar_linhas(&texto)
 }
 
 fn cenario(padrao: &[&str], envelope: &[&str]) -> Cenario {
