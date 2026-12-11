@@ -43,6 +43,8 @@ fn o_indice_conta_o_que_os_layouts_carregam() {
             entrada.layout
         );
         assert_eq!(entrada.total_campos, layout.campos.len());
+        // A API lê os tamanhos do próprio layout, não do índice.
+        assert_eq!(entrada.tamanhos_linha, layout.tamanhos_linha);
     }
 }
 
