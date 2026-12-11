@@ -1,4 +1,4 @@
-import type { DslCondition } from "../rule-mapper.js";
+import type { CondicaoDe, DslCondition, Posicao } from "../rule-mapper.js";
 import {
   aplicarComparacao,
   ExpressaoNaoSuportada,
@@ -115,7 +115,7 @@ export function avaliarCondicao(
  */
 export function calcularResto(
   calculo: {
-    base: Extract<DslCondition, { tipo: "digito_verificador" }>["base"];
+    base: CondicaoDe<"digito_verificador">["base"];
     modulo: number;
     /** Redução por excesso do módulo 10; ausente é a soma ponderada direta. */
     dobra?: { limite: number; subtrai: number } | null;
@@ -149,10 +149,10 @@ export function calcularResto(
  */
 export function calcularDigito(
   calculo: {
-    base: Extract<DslCondition, { tipo: "digito_verificador" }>["base"];
+    base: CondicaoDe<"digito_verificador">["base"];
     modulo: number;
     dobra?: { limite: number; subtrai: number } | null;
-    resultado: Extract<DslCondition, { tipo: "digito_verificador" }>["resultado"];
+    resultado: CondicaoDe<"digito_verificador">["resultado"];
   },
   ctx: ContextoArquivo
 ): Valor | null {
@@ -183,7 +183,7 @@ export function calcularDigito(
 }
 
 function avaliarDigitoVerificador(
-  condicao: Extract<DslCondition, { tipo: "digito_verificador" }>,
+  condicao: CondicaoDe<"digito_verificador">,
   ctx: ContextoArquivo
 ): boolean | null {
   if (condicao.transformacao !== null) return null;
@@ -242,7 +242,7 @@ function comparar(
 
 function lerFaixa(
   alvo: string,
-  posicao: { inicio0: number; fim0: number },
+  posicao: Posicao,
   ctx: ContextoArquivo
 ): string | null {
   const indice = resolverIndice(alvo, ctx);

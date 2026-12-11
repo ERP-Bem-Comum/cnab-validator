@@ -28,11 +28,35 @@ export type ExigenciaNumericoBranco =
   /** `replace(/\s/g,'').length != 0` — sobra conteúdo onde deveria haver branco. */
   | "branco";
 
+/** Faixa de um registro, no formato do `substring(inicio0, fim0)` do fonte. */
+export type Posicao = { inicio0: number; fim0: number };
+
+/** Parcela do somatório ponderado de um dígito verificador. */
+export type ParcelaBase = {
+  alvo: string;
+  inicio0: number;
+  fim0: number;
+  peso: number;
+  /** Função aplicada à parcela antes de multiplicar, quando existe. */
+  transformacao: string | null;
+};
+
+/** Dígito esperado para uma faixa de resto, na ordem em que o fonte decide. */
+export type FaixaDeResto = {
+  /** null quando a atribuição é incondicional — é o valor padrão do fonte. */
+  operador: string | null;
+  resto: number | null;
+  /** Literal, quando o fonte atribui um literal. */
+  valor: string | null;
+  /** Expressão do fonte com a variável de resto renomeada para `resto`. */
+  expressao: string;
+};
+
 export type DslCondition =
   | {
       tipo: "literal_fixo";
       alvo: string;
-      posicao: { inicio0: number; fim0: number };
+      posicao: Posicao;
       /** Operador já resolvido: `!(a == b)` vira `!=`. */
       operador: string;
       valor: string;
@@ -41,7 +65,7 @@ export type DslCondition =
   | {
       tipo: "numerico_branco";
       alvo: string;
-      posicao: { inicio0: number; fim0: number };
+      posicao: Posicao;
       exige: ExigenciaNumericoBranco;
       /** Teste residual literal do fonte, para reprodução byte a byte. */
       residuo: { padrao: string; operador: string; valor: number };
@@ -49,7 +73,7 @@ export type DslCondition =
   | {
       tipo: "dominio";
       alvo: string;
-      posicao: { inicio0: number; fim0: number };
+      posicao: Posicao;
       valores: string[];
       /**
        * `permitidos`: conjunção de desigualdades — erro quando o campo não é
@@ -71,16 +95,9 @@ export type DslCondition =
       tipo: "digito_verificador";
       alvo: string;
       /** Faixa do dígito informado no arquivo. */
-      posicao: { inicio0: number; fim0: number };
+      posicao: Posicao;
       /** Parcelas do somatório, na ordem do fonte. */
-      base: {
-        alvo: string;
-        inicio0: number;
-        fim0: number;
-        peso: number;
-        /** Função aplicada à parcela antes de multiplicar, quando existe. */
-        transformacao: string | null;
-      }[];
+      base: ParcelaBase[];
       modulo: number;
       /**
        * Redução por parcela do somatório, antes de somar; `null` é a soma
@@ -93,15 +110,7 @@ export type DslCondition =
        * mesma faixa de resto pode ter resultado diferente em cada ramo — a guarda
        * da regra diz qual ramo é este.
        */
-      resultado: {
-        /** null quando a atribuição é incondicional — é o valor padrão do fonte. */
-        operador: string | null;
-        resto: number | null;
-        /** Literal, quando o fonte atribui um literal. */
-        valor: string | null;
-        /** Expressão do fonte com a variável de resto renomeada para `resto`. */
-        expressao: string;
-      }[];
+      resultado: FaixaDeResto[];
       /** Função aplicada à faixa antes de comparar, quando existe. */
       transformacao: string | null;
       /** Nome da variável do fonte que carrega o dígito calculado. */
@@ -111,10 +120,10 @@ export type DslCondition =
   | {
       tipo: "coerencia_registro";
       alvo: string;
-      posicao: { inicio0: number; fim0: number };
+      posicao: Posicao;
       operador: string;
       outro: string;
-      posicao_outro: { inicio0: number; fim0: number };
+      posicao_outro: Posicao;
       /**
        * Deslocamento constante que o fonte soma a um dos lados antes de comparar:
        * `res[i].substring(8, 13) != res[j].substring(8, 13) - 1` é o sequencial
@@ -147,7 +156,7 @@ export type DslCondition =
   | {
       tipo: "numero_da_linha";
       alvo: string;
-      posicao: { inicio0: number; fim0: number };
+      posicao: Posicao;
       operador: string;
       /** Expressão de fluxo a que o lado direito se resolve: `i`, `j`, `i + 1`. */
       fluxo: string;
@@ -167,7 +176,7 @@ export type DslCondition =
   | {
       tipo: "intervalo";
       alvo: string;
-      posicao: { inicio0: number; fim0: number };
+      posicao: Posicao;
       limites: { operador: string; valor: string }[];
       comparacao: ModoComparacao;
     }
@@ -184,6 +193,9 @@ export type DslCondition =
    */
   | { tipo: "conjuncao"; alvo: string; partes: DslCondition[] }
   | { tipo: "custom"; alvo: string };
+
+/** A variante da DSL com este `tipo`: evita repetir `Extract<DslCondition, ...>`. */
+export type CondicaoDe<T extends DslCondition["tipo"]> = Extract<DslCondition, { tipo: T }>;
 
 export interface DslRule {
   id: string;
@@ -229,7 +241,7 @@ export interface DslRule {
 /** Faixa que o arquétipo validou, quando ele tem uma só. */
 function posicaoDoArquetipo(
   condicao: DslCondition
-): { inicio0: number; fim0: number } | null {
+): Posicao | null {
   switch (condicao.tipo) {
     case "literal_fixo":
     case "numerico_branco":
@@ -248,10 +260,10 @@ function posicaoDoArquetipo(
 function todasAsFaixas(
   condicao: string,
   alvo: string
-): { inicio0: number; fim0: number }[] {
+): Posicao[] {
   const escaped = alvo.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const regex = new RegExp(`${escaped}\\.substring\\((\\d+),\\s*(\\d+)\\)`, "g");
-  const faixas: { inicio0: number; fim0: number }[] = [];
+  const faixas: Posicao[] = [];
   for (const m of condicao.matchAll(regex)) {
     faixas.push({ inicio0: parseInt(m[1], 10), fim0: parseInt(m[2], 10) });
   }
@@ -261,7 +273,7 @@ function todasAsFaixas(
 export function extrairPosicoesDaCondicao(
   condicao: string,
   alvo: string = "res[0]"
-): { inicio0: number; fim0: number } | null {
+): Posicao | null {
   // Tenta extrair a posição da substring do alvo específico (ex: res[0].substring(a,b))
   // para evitar usar o primeiro .substring() da condição quando há múltiplos res[...].
   const escaped = alvo.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -933,7 +945,7 @@ function clausulasDaGuarda(guarda: string | null): Set<string> {
 function inferirDominioPermitidos(
   condicao: string,
   guardas: Set<string>,
-  posicoesProprias: { inicio0: number; fim0: number }[]
+  posicoesProprias: Posicao[]
 ): DslCondition | null {
   // `a && b || c` é uma disjunção, não uma conjunção: dividir por && daria uma
   // leitura errada da expressão.
@@ -1230,12 +1242,7 @@ function inferirDigitoVerificador(
 
 interface ResultadoDoDigito {
   varResto: string;
-  faixas: {
-    operador: string | null;
-    resto: number | null;
-    valor: string | null;
-    expressao: string;
-  }[];
+  faixas: FaixaDeResto[];
 }
 
 /**
@@ -1302,14 +1309,6 @@ function resolverResultado(
 
   return { varResto, faixas };
 }
-
-type ParcelaBase = {
-  alvo: string;
-  inicio0: number;
-  fim0: number;
-  peso: number;
-  transformacao: string | null;
-};
 
 
 /**
