@@ -271,6 +271,25 @@ impl Condicao {
         }
     }
 
+    /// O cálculo do dígito, quando a condição é `digito_verificador`.
+    pub fn calculo(&self) -> Option<Calculo<'_>> {
+        match self {
+            Condicao::DigitoVerificador {
+                base,
+                modulo,
+                dobra,
+                resultado,
+                ..
+            } => Some(Calculo {
+                base,
+                modulo: *modulo,
+                dobra: *dobra,
+                resultado,
+            }),
+            _ => None,
+        }
+    }
+
     /// Nome do arquétipo como o spec o escreve. Útil em relatório e em métrica
     /// de cobertura, onde o que se conta é o tipo, não o conteúdo.
     pub fn tipo(&self) -> &'static str {
@@ -340,28 +359,47 @@ impl VariavelDaGuarda {
         }
     }
 
-    pub fn base(&self) -> &[Parcela] {
+    /// O cálculo que a variável carrega. `resultado` fica vazio no resto, que
+    /// não vira dígito. `dobra` vale para as duas variantes: `dv10` é um dígito,
+    /// e o somatório dele reduz cada parcela.
+    pub fn calculo(&self) -> Calculo<'_> {
         match self {
-            VariavelDaGuarda::DigitoVerificador { base, .. }
-            | VariavelDaGuarda::Resto { base, .. } => base,
+            VariavelDaGuarda::DigitoVerificador {
+                base,
+                modulo,
+                dobra,
+                resultado,
+                ..
+            } => Calculo {
+                base,
+                modulo: *modulo,
+                dobra: *dobra,
+                resultado,
+            },
+            VariavelDaGuarda::Resto {
+                base,
+                modulo,
+                dobra,
+                ..
+            } => Calculo {
+                base,
+                modulo: *modulo,
+                dobra: *dobra,
+                resultado: &[],
+            },
         }
     }
+}
 
-    pub fn modulo(&self) -> i64 {
-        match self {
-            VariavelDaGuarda::DigitoVerificador { modulo, .. }
-            | VariavelDaGuarda::Resto { modulo, .. } => *modulo,
-        }
-    }
-
-    /// Redução por parcela, quando o cálculo a tem. Vale para as duas variantes:
-    /// `dv10` é um dígito, e o somatório dele reduz cada parcela.
-    pub fn dobra(&self) -> Option<Dobra> {
-        match self {
-            VariavelDaGuarda::DigitoVerificador { dobra, .. }
-            | VariavelDaGuarda::Resto { dobra, .. } => *dobra,
-        }
-    }
+/// Visão emprestada do cálculo de dígito: soma ponderada, módulo, redução por
+/// parcela e dígito esperado por faixa de resto. É o que a condição
+/// `digito_verificador` e as variáveis de guarda têm em comum.
+#[derive(Debug, Clone, Copy)]
+pub struct Calculo<'a> {
+    pub base: &'a [Parcela],
+    pub modulo: i64,
+    pub dobra: Option<Dobra>,
+    pub resultado: &'a [FaixaDeResto],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -217,13 +217,14 @@ fn variavel_de_guarda_e_citada_pela_guarda() {
                     regra.id,
                     variavel.nome()
                 );
+                let calculo = variavel.calculo();
                 assert!(
-                    !variavel.base().is_empty(),
+                    !calculo.base.is_empty(),
                     "{}: {} sem soma ponderada",
                     regra.id,
                     variavel.nome()
                 );
-                assert!(variavel.modulo() > 0, "{}: módulo inválido", regra.id);
+                assert!(calculo.modulo > 0, "{}: módulo inválido", regra.id);
                 if let VariavelDaGuarda::DigitoVerificador { resultado, .. } = variavel {
                     assert!(
                         !resultado.is_empty(),
