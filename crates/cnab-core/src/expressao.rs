@@ -11,6 +11,8 @@
 use std::collections::HashMap;
 use std::fmt;
 
+use cnab_specs::Operador;
+
 use crate::valor::{Valor, comparar, numero_js};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,6 +89,8 @@ enum Token {
     Texto(String),
     Nome(String),
     Regex(String),
+    /// Operador de comparação, já reconhecido: é o que `comparacao` consome.
+    Operador(Operador),
     Simbolo(&'static str),
 }
 
@@ -124,7 +128,10 @@ fn tokenizar(fonte: &str) -> Result<Vec<Token>, ExpressaoNaoSuportada> {
             tokens.push(token);
             i = proximo;
         } else if let Some(simbolo) = SIMBOLOS.iter().find(|s| comeca_com(&chars[i..], s)) {
-            tokens.push(Token::Simbolo(simbolo));
+            tokens.push(match simbolo.parse() {
+                Ok(operador) => Token::Operador(operador),
+                Err(_) => Token::Simbolo(simbolo),
+            });
             i += simbolo.chars().count();
         } else {
             return Err(ExpressaoNaoSuportada(format!(
@@ -257,20 +264,13 @@ impl Parser<'_, '_> {
     fn comparacao(&mut self) -> Result<Valor, ExpressaoNaoSuportada> {
         let mut esquerda = self.unario()?;
         loop {
-            let Some(operador) = self.espiar_simbolo() else {
+            let Some(Token::Operador(operador)) = self.espiar() else {
                 return Ok(esquerda);
             };
-            if !matches!(
-                operador,
-                "===" | "!==" | "==" | "!=" | "<=" | ">=" | "<" | ">"
-            ) {
-                return Ok(esquerda);
-            }
+            let operador = *operador;
             self.pos += 1;
             let direita = self.unario()?;
-            let resultado = comparar(operador, &esquerda, &direita).ok_or_else(|| {
-                ExpressaoNaoSuportada(format!("operador não suportado: {operador}"))
-            })?;
+            let resultado = comparar(operador, &esquerda, &direita);
             esquerda = Valor::Booleano(resultado);
         }
     }

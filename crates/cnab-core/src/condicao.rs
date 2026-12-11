@@ -5,7 +5,8 @@
 //! casos é deliberado: regra silenciosamente aprovada cria falsa confiança.
 
 use cnab_specs::{
-    Calculo, Condicao, Limite, ModoComparacao, Posicao, Residuo, SentidoDominio, VariavelDaGuarda,
+    Calculo, Condicao, Limite, ModoComparacao, Operador, Posicao, Residuo, SentidoDominio,
+    VariavelDaGuarda,
 };
 
 use crate::expressao::{Contexto, aplicar_replace, substring};
@@ -19,7 +20,7 @@ pub fn avaliar_condicao(condicao: &Condicao, ctx: &Contexto) -> Option<bool> {
             operador,
             valor,
             comparacao,
-        } => avaliar_literal_fixo(alvo, posicao, operador, valor, *comparacao, ctx),
+        } => avaliar_literal_fixo(alvo, posicao, *operador, valor, *comparacao, ctx),
         Condicao::Dominio {
             alvo,
             posicao,
@@ -50,11 +51,11 @@ pub fn avaliar_condicao(condicao: &Condicao, ctx: &Contexto) -> Option<bool> {
         } => {
             let campo = ler_faixa(alvo, posicao, ctx)?;
             let outro = ler_faixa(outro, posicao_outro, ctx)?;
-            comparar(
-                operador,
+            Some(comparar(
+                *operador,
                 &deslocar(campo, *ajuste),
                 &deslocar(outro, *ajuste_outro),
-            )
+            ))
         }
         Condicao::NumeroDaLinha {
             alvo,
@@ -62,12 +63,12 @@ pub fn avaliar_condicao(condicao: &Condicao, ctx: &Contexto) -> Option<bool> {
             operador,
             fluxo,
             ..
-        } => avaliar_numero_da_linha(alvo, posicao, operador, fluxo, ctx),
+        } => avaliar_numero_da_linha(alvo, posicao, *operador, fluxo, ctx),
         Condicao::TamanhoLinha {
             alvo,
             operador,
             tamanho,
-        } => avaliar_tamanho_linha(alvo, operador, *tamanho, ctx),
+        } => avaliar_tamanho_linha(alvo, *operador, *tamanho, ctx),
         Condicao::DigitoVerificador {
             alvo,
             posicao,
@@ -101,13 +102,13 @@ pub fn avaliar_condicao(condicao: &Condicao, ctx: &Contexto) -> Option<bool> {
 fn avaliar_literal_fixo(
     alvo: &str,
     posicao: &Posicao,
-    operador: &str,
+    operador: Operador,
     valor: &str,
     comparacao: ModoComparacao,
     ctx: &Contexto,
 ) -> Option<bool> {
     let campo = ler_faixa(alvo, posicao, ctx)?;
-    comparar_literal(operador, &campo, valor, comparacao)
+    Some(comparar_literal(operador, &campo, valor, comparacao))
 }
 
 fn avaliar_dominio(
@@ -121,7 +122,7 @@ fn avaliar_dominio(
     let campo = ler_faixa(alvo, posicao, ctx)?;
     let mut casa_algum = false;
     for valor in valores {
-        casa_algum |= comparar_literal("==", &campo, valor, comparacao)?;
+        casa_algum |= comparar_literal(Operador::Igual, &campo, valor, comparacao);
     }
     // `permitidos` vem de conjunção de desigualdades: o erro é não casar
     // nenhum. `proibidos` vem de disjunção de igualdades: o erro é casar.
@@ -141,7 +142,7 @@ fn avaliar_intervalo(
     let campo = ler_faixa(alvo, posicao, ctx)?;
     let mut todos = true;
     for limite in limites {
-        todos &= comparar_literal(&limite.operador, &campo, &limite.valor, comparacao)?;
+        todos &= comparar_literal(limite.operador, &campo, &limite.valor, comparacao);
     }
     Some(todos)
 }
@@ -157,17 +158,17 @@ fn avaliar_numerico_branco(
     let residual = Valor::Numero(resto.chars().count() as f64);
     let numerico_invalido = Valor::texto(&campo).como_numero().is_nan();
     let residual_falha = comparar(
-        &residuo.operador,
+        residuo.operador,
         &residual,
         &Valor::Numero(residuo.valor as f64),
-    )?;
+    );
     Some(numerico_invalido || residual_falha)
 }
 
 fn avaliar_numero_da_linha(
     alvo: &str,
     posicao: &Posicao,
-    operador: &str,
+    operador: Operador,
     fluxo: &str,
     ctx: &Contexto,
 ) -> Option<bool> {
@@ -175,26 +176,26 @@ fn avaliar_numero_da_linha(
     let numero = indice_de(fluxo, ctx)?;
     // O fonte compara texto com número, e o `==` do JavaScript coage a
     // faixa: `"000006"` passa como 6.
-    comparar(
+    Some(comparar(
         operador,
         &Valor::Texto(campo),
         &Valor::Numero(numero as f64),
-    )
+    ))
 }
 
 fn avaliar_tamanho_linha(
     alvo: &str,
-    operador: &str,
+    operador: Operador,
     tamanho: usize,
     ctx: &Contexto,
 ) -> Option<bool> {
     let indice = resolver_indice(alvo, ctx)?;
     let comprimento = ctx.linha(indice).chars().count();
-    comparar(
+    Some(comparar(
         operador,
         &Valor::Numero(comprimento as f64),
         &Valor::Numero(tamanho as f64),
-    )
+    ))
 }
 
 fn avaliar_digito_verificador(
@@ -217,11 +218,11 @@ fn avaliar_digito_verificador(
 }
 
 fn comparar_literal(
-    operador: &str,
+    operador: Operador,
     campo: &str,
     valor: &str,
     comparacao: ModoComparacao,
-) -> Option<bool> {
+) -> bool {
     // Comparação frouxa é a do fonte contra literal sem aspas: o JavaScript
     // converte a faixa lida para número antes de comparar, e é isso que faz
     // `" 1"` passar como `01` e o campo em branco valer zero.
@@ -274,12 +275,12 @@ pub fn calcular_digito(calculo: &Calculo, ctx: &Contexto) -> Option<Valor> {
     // A ordem do fonte é a ordem de avaliação: a última atribuição que casa vence.
     let mut esperado: Option<Valor> = None;
     for faixa in calculo.resultado {
-        let casa = match (&faixa.operador, faixa.resto) {
+        let casa = match (faixa.operador, faixa.resto) {
             (Some(operador), Some(valor)) => comparar(
                 operador,
                 &Valor::Numero(resto),
                 &Valor::Numero(valor as f64),
-            )?,
+            ),
             _ => true,
         };
         if !casa {
@@ -399,7 +400,7 @@ mod testes {
                 inicio0: 0,
                 fim0: 6,
             },
-            operador: "!=".into(),
+            operador: Operador::Diferente,
             outro: "res[1]".into(),
             posicao_outro: Posicao {
                 inicio0: 0,
@@ -455,7 +456,7 @@ mod testes {
                 inicio0: 0,
                 fim0: 6,
             },
-            operador: "!=".into(),
+            operador: Operador::Diferente,
             fluxo: "j".into(),
             variavel: "qtde_linha".into(),
         };

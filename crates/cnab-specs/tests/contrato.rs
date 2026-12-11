@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 
-use cnab_specs::{Catalogo, Condicao, TipoLayout, VariavelDaGuarda};
+use cnab_specs::{Catalogo, Condicao, Operador, TipoLayout, VariavelDaGuarda};
 
 fn specs_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tools/specs")
@@ -307,5 +307,54 @@ fn layout_de_retorno_vive_de_campos_e_o_de_remessa_de_regras() {
             ),
             TipoLayout::Infra => {}
         }
+    }
+}
+
+#[test]
+fn operador_desconhecido_falha_a_carga() {
+    // Copia os specs para um diretório próprio e troca um operador por um que o
+    // enum não conhece: a carga tem de falhar, como falha com campo desconhecido.
+    let destino = std::env::temp_dir().join(format!("cnab-specs-operador-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&destino);
+    std::fs::create_dir_all(destino.join("layouts")).expect("diretório temporário");
+    std::fs::copy(specs_dir().join("index.json"), destino.join("index.json")).expect("índice");
+    for entrada in std::fs::read_dir(specs_dir().join("layouts")).expect("layouts") {
+        let caminho = entrada.expect("entrada").path();
+        std::fs::copy(
+            &caminho,
+            destino.join("layouts").join(caminho.file_name().unwrap()),
+        )
+        .expect("layout");
+    }
+
+    let alvo = destino.join("layouts/multipag.json");
+    let original = std::fs::read_to_string(&alvo).expect("multipag");
+    assert!(
+        original.contains(r#""operador": "==""#),
+        "premissa do teste"
+    );
+    std::fs::write(
+        &alvo,
+        original.replacen(r#""operador": "==""#, r#""operador": "=~""#, 1),
+    )
+    .expect("grava");
+
+    let erro = Catalogo::carregar(&destino).expect_err("operador desconhecido não pode carregar");
+    let _ = std::fs::remove_dir_all(&destino);
+    assert!(
+        erro.to_string().contains("operador desconhecido: '=~'"),
+        "{erro}"
+    );
+}
+
+#[test]
+fn operador_faz_a_viagem_de_ida_e_volta_pelo_texto_do_javascript() {
+    for texto in ["==", "!=", "===", "!==", "<", "<=", ">", ">="] {
+        let operador: Operador = serde_json::from_str(&format!("\"{texto}\"")).expect("lê");
+        assert_eq!(operador.to_string(), texto);
+        assert_eq!(
+            serde_json::to_string(&operador).unwrap(),
+            format!("\"{texto}\"")
+        );
     }
 }

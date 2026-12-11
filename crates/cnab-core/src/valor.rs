@@ -12,6 +12,8 @@
 
 use std::fmt;
 
+use cnab_specs::Operador;
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Valor {
     Texto(String),
@@ -150,7 +152,7 @@ pub fn igual_js(a: &Valor, b: &Valor) -> bool {
 /// Com os dois lados em texto a comparação é lexicográfica — é o que sustenta o
 /// `>= 'a' && <= 'z'` com que o fonte rejeita minúscula no dígito. Com um lado
 /// numérico, os dois viram número, e `NaN` faz qualquer relacional ser falso.
-pub fn relacional_js(operador: &str, a: &Valor, b: &Valor) -> bool {
+pub fn relacional_js(operador: Operador, a: &Valor, b: &Valor) -> bool {
     if a.e_texto() && b.e_texto() {
         return ordem(operador, &a.como_texto(), &b.como_texto());
     }
@@ -160,27 +162,28 @@ pub fn relacional_js(operador: &str, a: &Valor, b: &Valor) -> bool {
 }
 
 /// O relacional `operador` entre dois valores do mesmo tipo.
-fn ordem<T: PartialOrd>(operador: &str, x: &T, y: &T) -> bool {
+fn ordem<T: PartialOrd>(operador: Operador, x: &T, y: &T) -> bool {
     match operador {
-        "<" => x < y,
-        ">" => x > y,
-        "<=" => x <= y,
-        ">=" => x >= y,
+        Operador::Menor => x < y,
+        Operador::Maior => x > y,
+        Operador::MenorIgual => x <= y,
+        Operador::MaiorIgual => x >= y,
+        // Os de igualdade não são relacionais; quem chama não passa por aqui.
         _ => false,
     }
 }
 
-/// Aplica um operador de comparação do fonte. Devolve `None` para operador que
-/// este motor não conhece — recusar é melhor que decidir errado.
-pub fn comparar(operador: &str, a: &Valor, b: &Valor) -> Option<bool> {
+/// Aplica um operador de comparação do fonte.
+pub fn comparar(operador: Operador, a: &Valor, b: &Valor) -> bool {
     match operador {
-        "==" => Some(igual_js(a, b)),
-        "!=" => Some(!igual_js(a, b)),
+        Operador::Igual => igual_js(a, b),
+        Operador::Diferente => !igual_js(a, b),
         // `!==` colapsa em `!=` no spec; o que os separava virou `comparacao`.
-        "===" => Some(estritamente_igual(a, b)),
-        "!==" => Some(!estritamente_igual(a, b)),
-        "<" | ">" | "<=" | ">=" => Some(relacional_js(operador, a, b)),
-        _ => None,
+        Operador::EstritoIgual => estritamente_igual(a, b),
+        Operador::EstritoDiferente => !estritamente_igual(a, b),
+        Operador::Menor | Operador::Maior | Operador::MenorIgual | Operador::MaiorIgual => {
+            relacional_js(operador, a, b)
+        }
     }
 }
 
@@ -216,7 +219,7 @@ mod testes {
         assert!(numero_js("12a").is_nan());
         assert!(!igual_js(&Valor::texto("12a"), &Valor::Numero(12.0)));
         assert!(!relacional_js(
-            "<",
+            Operador::Menor,
             &Valor::texto("12a"),
             &Valor::Numero(99.0)
         ));
@@ -225,9 +228,21 @@ mod testes {
     #[test]
     fn texto_contra_texto_compara_lexicograficamente() {
         // É o que faz `>= 'a' && <= 'z'` rejeitar minúscula no dígito.
-        assert!(relacional_js(">=", &Valor::texto("m"), &Valor::texto("a")));
-        assert!(relacional_js("<=", &Valor::texto("m"), &Valor::texto("z")));
-        assert!(!relacional_js(">=", &Valor::texto("M"), &Valor::texto("a")));
+        assert!(relacional_js(
+            Operador::MaiorIgual,
+            &Valor::texto("m"),
+            &Valor::texto("a")
+        ));
+        assert!(relacional_js(
+            Operador::MenorIgual,
+            &Valor::texto("m"),
+            &Valor::texto("z")
+        ));
+        assert!(!relacional_js(
+            Operador::MaiorIgual,
+            &Valor::texto("M"),
+            &Valor::texto("a")
+        ));
     }
 
     #[test]
@@ -235,10 +250,5 @@ mod testes {
         assert!(numero_js("0x1f").is_nan());
         assert!(numero_js("Infinity").is_nan());
         assert!(numero_js("1e3") == 1000.0);
-    }
-
-    #[test]
-    fn operador_desconhecido_e_recusado_em_vez_de_decidido() {
-        assert_eq!(comparar("=~", &Valor::texto("a"), &Valor::texto("a")), None);
     }
 }

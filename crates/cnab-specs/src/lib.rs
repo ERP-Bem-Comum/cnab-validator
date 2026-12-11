@@ -12,7 +12,9 @@
 //!   não acompanhar é um gate que aprova o que o banco reprova.
 //! - **Nada de variante "desconhecida".** Arquétipo que este crate não conhece
 //!   faz a carga falhar. É a mesma regra que o runner segue do outro lado: nada
-//!   é aprovado por omissão.
+//!   é aprovado por omissão. O mesmo vale para o operador de comparação, que é
+//!   um [`Operador`] fechado: um texto que o enum não reconhece falha na carga,
+//!   em vez de virar uma regra que o motor só descobriria não avaliável depois.
 //!
 //! Os nomes seguem o JSON, que é em português — traduzir aqui criaria um segundo
 //! vocabulário para as mesmas coisas.
@@ -22,6 +24,7 @@ use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
@@ -63,6 +66,95 @@ pub enum SentidoDominio {
     Proibidos,
 }
 
+/// Operador de comparação do fonte, como o spec o escreve.
+///
+/// É texto no JSON (`"=="`, `"<="`...) e enum aqui: um operador que o motor não
+/// conhece falha na carga, como campo desconhecido, em vez de virar regra que só
+/// se descobre não avaliável na hora de rodar. `!(a == b)` já chega resolvido
+/// como `!=`, e `!==` colapsa em `!=` no spec — as variantes estritas existem
+/// porque as guardas, que o spec preserva como texto, também as usam.
+///
+/// Sem `#[serde(rename)]` por variante: o texto vem de [`FromStr`] e [`fmt::Display`],
+/// e a (de)serialização passa por eles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub enum Operador {
+    Igual,
+    Diferente,
+    EstritoIgual,
+    EstritoDiferente,
+    Menor,
+    MenorIgual,
+    Maior,
+    MaiorIgual,
+}
+
+impl Operador {
+    /// O texto que o JavaScript usa.
+    pub fn como_texto(self) -> &'static str {
+        match self {
+            Operador::Igual => "==",
+            Operador::Diferente => "!=",
+            Operador::EstritoIgual => "===",
+            Operador::EstritoDiferente => "!==",
+            Operador::Menor => "<",
+            Operador::MenorIgual => "<=",
+            Operador::Maior => ">",
+            Operador::MaiorIgual => ">=",
+        }
+    }
+}
+
+impl fmt::Display for Operador {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.como_texto())
+    }
+}
+
+/// Texto que não é nenhum dos operadores conhecidos.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OperadorDesconhecido(pub String);
+
+impl fmt::Display for OperadorDesconhecido {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "operador desconhecido: '{}'", self.0)
+    }
+}
+
+impl std::error::Error for OperadorDesconhecido {}
+
+impl FromStr for Operador {
+    type Err = OperadorDesconhecido;
+
+    fn from_str(texto: &str) -> Result<Self, Self::Err> {
+        Ok(match texto {
+            "==" => Operador::Igual,
+            "!=" => Operador::Diferente,
+            "===" => Operador::EstritoIgual,
+            "!==" => Operador::EstritoDiferente,
+            "<" => Operador::Menor,
+            "<=" => Operador::MenorIgual,
+            ">" => Operador::Maior,
+            ">=" => Operador::MaiorIgual,
+            outro => return Err(OperadorDesconhecido(outro.to_string())),
+        })
+    }
+}
+
+impl TryFrom<String> for Operador {
+    type Error = OperadorDesconhecido;
+
+    fn try_from(texto: String) -> Result<Self, Self::Error> {
+        texto.parse()
+    }
+}
+
+impl From<Operador> for String {
+    fn from(operador: Operador) -> Self {
+        operador.como_texto().to_string()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Posicao {
@@ -89,7 +181,7 @@ impl Posicao {
 #[serde(deny_unknown_fields)]
 pub struct Residuo {
     pub padrao: String,
-    pub operador: String,
+    pub operador: Operador,
     pub valor: i64,
 }
 
@@ -123,7 +215,7 @@ impl Parcela {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FaixaDeResto {
-    pub operador: Option<String>,
+    pub operador: Option<Operador>,
     pub resto: Option<i64>,
     /// Literal, quando o fonte atribui um literal.
     pub valor: Option<String>,
@@ -135,7 +227,7 @@ pub struct FaixaDeResto {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Limite {
-    pub operador: String,
+    pub operador: Operador,
     pub valor: String,
 }
 
@@ -148,7 +240,7 @@ pub enum Condicao {
         alvo: String,
         posicao: Posicao,
         /// Já resolvido: `!(a == b)` chega como `!=`.
-        operador: String,
+        operador: Operador,
         valor: String,
         comparacao: ModoComparacao,
     },
@@ -199,7 +291,7 @@ pub enum Condicao {
     CoerenciaRegistro {
         alvo: String,
         posicao: Posicao,
-        operador: String,
+        operador: Operador,
         outro: String,
         posicao_outro: Posicao,
         /// Deslocamento constante que o fonte soma a um dos lados antes de
@@ -227,7 +319,7 @@ pub enum Condicao {
     NumeroDaLinha {
         alvo: String,
         posicao: Posicao,
-        operador: String,
+        operador: Operador,
         /// Expressão de fluxo a que o lado direito se resolve: `i`, `j`, `i + 1`.
         fluxo: String,
         /// Nome que a condição escreve, quando o fonte passa por uma variável
@@ -236,7 +328,7 @@ pub enum Condicao {
     },
     TamanhoLinha {
         alvo: String,
-        operador: String,
+        operador: Operador,
         tamanho: usize,
     },
     /// `||` do fonte: erro quando qualquer parte vale.
