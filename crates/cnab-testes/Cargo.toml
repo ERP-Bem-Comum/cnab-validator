@@ -1,0 +1,12 @@
+[package]
+name = "cnab-testes"
+version = "0.1.0"
+description = "Apoio compartilhado pelos testes de integração dos crates (só dev-dependency; sem lógica de produção)"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+cnab-specs = { path = "../cnab-specs" }

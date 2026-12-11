@@ -12,13 +12,12 @@
  * paridade, não API do runner.
  */
 
-import { readdirSync, readFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type { DslRule } from "./rule-mapper.js";
 import { aplicarSpec, separarLinhas, type Relatorio } from "./runner/index.js";
+import { carregarRegras, escreverJson } from "./spec-io.js";
 
 const CORPUS_DIR = new URL("../tests/fixtures/corpus/", import.meta.url).pathname;
-const SPECS_DIR = new URL("../../specs/", import.meta.url).pathname;
 const DESTINO = new URL("../../paridade/", import.meta.url).pathname;
 
 /** O corpus é todo do Multipag; quando houver outro layout, isto vira lista. */
@@ -38,14 +37,8 @@ interface RelatorioParidade {
   linhas: number;
 }
 
-function carregarSpec(layout: string): DslRule[] {
-  return JSON.parse(
-    readFileSync(join(SPECS_DIR, "layouts", `${layout}.json`), "utf-8")
-  ).regras as DslRule[];
-}
-
 export function gerarParidade(layout = LAYOUT): RelatorioParidade[] {
-  const regras = carregarSpec(layout);
+  const regras = carregarRegras(layout);
   const arquivos = readdirSync(CORPUS_DIR)
     .filter((nome) => nome.endsWith(".txt"))
     .sort();
@@ -86,7 +79,7 @@ if (import.meta.main) {
 
   for (const relatorio of relatorios) {
     const nome = relatorio.arquivo.replace(/\.txt$/, ".json");
-    writeFileSync(join(destino, nome), JSON.stringify(relatorio, null, 2) + "\n", "utf-8");
+    escreverJson(join(destino, nome), relatorio);
     console.log(
       `${relatorio.arquivo}: ${relatorio.achados.length} achados, ${relatorio.nao_avaliadas.length} não avaliadas`
     );

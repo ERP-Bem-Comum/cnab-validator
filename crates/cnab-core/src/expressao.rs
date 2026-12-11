@@ -9,20 +9,14 @@
 //! verifica; divergir aqui é divergir do validador oficial.
 
 use std::collections::HashMap;
-use std::fmt;
+
+use cnab_specs::Operador;
 
 use crate::valor::{Valor, comparar, numero_js};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
 pub struct ExpressaoNaoSuportada(pub String);
-
-impl fmt::Display for ExpressaoNaoSuportada {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0)
-    }
-}
-
-impl std::error::Error for ExpressaoNaoSuportada {}
 
 pub struct Contexto<'a> {
     /// Linhas do arquivo, sem quebra de linha.
@@ -42,15 +36,27 @@ impl<'a> Contexto<'a> {
         }
     }
 
+    /// A convenção do laço do fonte, num lugar só: `i` é a linha corrente, `j`
+    /// vale `i + 1` (a seguinte, ou o número 1-based da corrente), e o resto são
+    /// as variáveis numéricas já resolvidas. Quem lê `res[...]` e quem avalia a
+    /// guarda passam por aqui, para as duas não poderem divergir.
+    pub fn fluxo(&self, nome: &str) -> Option<i64> {
+        match nome {
+            "i" => Some(self.i as i64),
+            "j" => Some(self.i as i64 + 1),
+            outro => match self.variaveis.get(outro) {
+                Some(Valor::Numero(n)) => Some(*n as i64),
+                _ => None,
+            },
+        }
+    }
+
     /// `res[k]` fora dos limites é texto vazio, não erro — o fonte não checa nada.
     pub fn linha(&self, indice: i64) -> &str {
         if indice < 0 {
             return "";
         }
-        self.linhas
-            .get(indice as usize)
-            .map(String::as_str)
-            .unwrap_or("")
+        self.linhas.get(indice as usize).map_or("", String::as_str)
     }
 }
 
@@ -75,10 +81,17 @@ enum Token {
     Texto(String),
     Nome(String),
     Regex(String),
-    Simbolo(String),
+    /// Operador de comparação, já reconhecido: é o que `comparacao` consome.
+    Operador(Operador),
+    Simbolo(&'static str),
 }
 
-const SIMBOLOS_DUPLOS: [&str; 8] = ["===", "!==", "==", "!=", "<=", ">=", "&&", "||"];
+/// Os símbolos que o fonte usa, **os mais longos primeiro**: `==` tem de ser
+/// tentado antes de `=` e `<=` antes de `<`.
+const SIMBOLOS: [&str; 21] = [
+    "===", "!==", "==", "!=", "<=", ">=", "&&", "||", "(", ")", "[", "]", ".", ",", "+", "-", "*",
+    "<", ">", "!", "%",
+];
 
 fn tokenizar(fonte: &str) -> Result<Vec<Token>, ExpressaoNaoSuportada> {
     let chars: Vec<char> = fonte.chars().collect();
@@ -90,80 +103,88 @@ fn tokenizar(fonte: &str) -> Result<Vec<Token>, ExpressaoNaoSuportada> {
 
         if c.is_whitespace() {
             i += 1;
-            continue;
+        } else if c == '"' || c == '\'' {
+            let (token, proximo) = ler_string(&chars, i)?;
+            tokens.push(token);
+            i = proximo;
+        } else if c == '/' {
+            let (token, proximo) = ler_regex(&chars, i)?;
+            tokens.push(token);
+            i = proximo;
+        } else if c.is_ascii_digit() {
+            let (token, proximo) = ler_numero(&chars, i);
+            tokens.push(token);
+            i = proximo;
+        } else if c.is_ascii_alphabetic() || c == '_' || c == '$' {
+            let (token, proximo) = ler_nome(&chars, i);
+            tokens.push(token);
+            i = proximo;
+        } else if let Some(simbolo) = SIMBOLOS.iter().find(|s| comeca_com(&chars[i..], s)) {
+            tokens.push(match simbolo.parse() {
+                Ok(operador) => Token::Operador(operador),
+                Err(_) => Token::Simbolo(simbolo),
+            });
+            i += simbolo.chars().count();
+        } else {
+            return Err(ExpressaoNaoSuportada(format!(
+                "caractere não suportado: {c}"
+            )));
         }
-
-        if c == '"' || c == '\'' {
-            let mut valor = String::new();
-            i += 1;
-            while i < chars.len() && chars[i] != c {
-                valor.push(chars[i]);
-                i += 1;
-            }
-            if i >= chars.len() {
-                return Err(ExpressaoNaoSuportada("string sem fechamento".into()));
-            }
-            i += 1;
-            tokens.push(Token::Texto(valor));
-            continue;
-        }
-
-        // `/\s/g` e `/\d/g` do `replace`: só estes dois aparecem no fonte.
-        if c == '/' {
-            let fim = (i + 1..chars.len()).find(|k| chars[*k] == '/');
-            let Some(fim) = fim else {
-                return Err(ExpressaoNaoSuportada("regex sem fechamento".into()));
-            };
-            let corpo: String = chars[i + 1..fim].iter().collect();
-            i = fim + 1;
-            while i < chars.len() && chars[i].is_ascii_lowercase() {
-                i += 1;
-            }
-            tokens.push(Token::Regex(corpo));
-            continue;
-        }
-
-        if c.is_ascii_digit() {
-            let mut bruto = String::new();
-            while i < chars.len() && (chars[i].is_ascii_digit() || chars[i] == '.') {
-                bruto.push(chars[i]);
-                i += 1;
-            }
-            tokens.push(Token::Numero(numero_js(&bruto)));
-            continue;
-        }
-
-        if c.is_ascii_alphabetic() || c == '_' || c == '$' {
-            let mut nome = String::new();
-            while i < chars.len()
-                && (chars[i].is_ascii_alphanumeric() || chars[i] == '_' || chars[i] == '$')
-            {
-                nome.push(chars[i]);
-                i += 1;
-            }
-            tokens.push(Token::Nome(nome));
-            continue;
-        }
-
-        let resto: String = chars[i..].iter().collect();
-        if let Some(duplo) = SIMBOLOS_DUPLOS.iter().find(|s| resto.starts_with(**s)) {
-            tokens.push(Token::Simbolo((*duplo).to_string()));
-            i += duplo.chars().count();
-            continue;
-        }
-
-        if "()[].,+-*<>!%".contains(c) {
-            tokens.push(Token::Simbolo(c.to_string()));
-            i += 1;
-            continue;
-        }
-
-        return Err(ExpressaoNaoSuportada(format!(
-            "caractere não suportado: {c}"
-        )));
     }
 
     Ok(tokens)
+}
+
+fn comeca_com(chars: &[char], simbolo: &str) -> bool {
+    simbolo
+        .chars()
+        .enumerate()
+        .all(|(k, c)| chars.get(k) == Some(&c))
+}
+
+/// Cada `ler_*` recebe a posição do primeiro caractere do token e devolve o
+/// token com a posição seguinte.
+fn ler_string(chars: &[char], inicio: usize) -> Result<(Token, usize), ExpressaoNaoSuportada> {
+    let aspa = chars[inicio];
+    let corpo = &chars[inicio + 1..];
+    let Some(tamanho) = corpo.iter().position(|c| *c == aspa) else {
+        return Err(ExpressaoNaoSuportada("string sem fechamento".into()));
+    };
+    let valor: String = corpo[..tamanho].iter().collect();
+    Ok((Token::Texto(valor), inicio + 1 + tamanho + 1))
+}
+
+/// `/\s/g` e `/\d/g` do `replace`: só estes dois aparecem no fonte.
+fn ler_regex(chars: &[char], inicio: usize) -> Result<(Token, usize), ExpressaoNaoSuportada> {
+    let fim = (inicio + 1..chars.len()).find(|k| chars[*k] == '/');
+    let Some(fim) = fim else {
+        return Err(ExpressaoNaoSuportada("regex sem fechamento".into()));
+    };
+    let corpo: String = chars[inicio + 1..fim].iter().collect();
+    // Os modificadores (`g`) não mudam nada aqui.
+    let mut proximo = fim + 1;
+    while proximo < chars.len() && chars[proximo].is_ascii_lowercase() {
+        proximo += 1;
+    }
+    Ok((Token::Regex(corpo), proximo))
+}
+
+fn ler_numero(chars: &[char], inicio: usize) -> (Token, usize) {
+    let tamanho = chars[inicio..]
+        .iter()
+        .take_while(|c| c.is_ascii_digit() || **c == '.')
+        .count();
+    let bruto: String = chars[inicio..inicio + tamanho].iter().collect();
+    (Token::Numero(numero_js(&bruto)), inicio + tamanho)
+}
+
+fn ler_nome(chars: &[char], inicio: usize) -> (Token, usize) {
+    let tamanho = chars[inicio..]
+        .iter()
+        .take_while(|c| c.is_ascii_alphanumeric() || **c == '_' || **c == '$')
+        .count();
+    let nome: String = chars[inicio..inicio + tamanho].iter().collect();
+    (Token::Nome(nome), inicio + tamanho)
 }
 
 /// Variáveis que o fonte recalcula a cada linha e que aparecem nas guardas. São
@@ -190,7 +211,7 @@ struct Parser<'a, 'ctx> {
     ctx: &'a Contexto<'ctx>,
 }
 
-impl<'a, 'ctx> Parser<'a, 'ctx> {
+impl Parser<'_, '_> {
     fn avaliar(&mut self) -> Result<Valor, ExpressaoNaoSuportada> {
         let valor = self.ou()?;
         if self.pos < self.tokens.len() {
@@ -235,20 +256,13 @@ impl<'a, 'ctx> Parser<'a, 'ctx> {
     fn comparacao(&mut self) -> Result<Valor, ExpressaoNaoSuportada> {
         let mut esquerda = self.unario()?;
         loop {
-            let Some(operador) = self.espiar_simbolo() else {
+            let Some(Token::Operador(operador)) = self.espiar() else {
                 return Ok(esquerda);
             };
-            if !matches!(
-                operador.as_str(),
-                "===" | "!==" | "==" | "!=" | "<=" | ">=" | "<" | ">"
-            ) {
-                return Ok(esquerda);
-            }
+            let operador = *operador;
             self.pos += 1;
             let direita = self.unario()?;
-            let resultado = comparar(&operador, &esquerda, &direita).ok_or_else(|| {
-                ExpressaoNaoSuportada(format!("operador não suportado: {operador}"))
-            })?;
+            let resultado = comparar(operador, &esquerda, &direita);
             esquerda = Valor::Booleano(resultado);
         }
     }
@@ -265,40 +279,39 @@ impl<'a, 'ctx> Parser<'a, 'ctx> {
     }
 
     fn primario(&mut self) -> Result<Valor, ExpressaoNaoSuportada> {
-        let Some(token) = self.tokens.get(self.pos).cloned() else {
+        let Some(token) = self.avancar() else {
             return Err(ExpressaoNaoSuportada("expressão incompleta".into()));
         };
 
-        match token {
-            Token::Simbolo(ref s) if s == "(" => {
-                self.pos += 1;
+        match &token {
+            Token::Simbolo("(") => {
                 let valor = self.ou()?;
                 self.exigir_simbolo(")")?;
                 Ok(valor)
             }
             // `[i + 3]` aparece como número de linha em mensagem; nas guardas, o
             // array literal de um elemento vale pelo elemento.
-            Token::Simbolo(ref s) if s == "[" => {
-                self.pos += 1;
+            Token::Simbolo("[") => {
                 let valor = self.ou()?;
                 self.exigir_simbolo("]")?;
                 Ok(valor)
             }
-            Token::Numero(n) => {
-                self.pos += 1;
-                Ok(Valor::Numero(n))
-            }
-            Token::Texto(t) => {
-                self.pos += 1;
-                Ok(Valor::Texto(t))
-            }
-            Token::Nome(nome) => {
-                self.pos += 1;
-                self.nome(&nome)
-            }
-            outro => Err(ExpressaoNaoSuportada(format!(
-                "token inesperado: {outro:?}"
-            ))),
+            Token::Texto(t) => Ok(Valor::Texto(t.clone())),
+            outro => self.atomo(outro).unwrap_or_else(|| {
+                Err(ExpressaoNaoSuportada(format!(
+                    "token inesperado: {outro:?}"
+                )))
+            }),
+        }
+    }
+
+    /// O que `primario` e `termo_aritmetico` aceitam em comum: número e nome.
+    /// `None` quando o token não é nenhum dos dois.
+    fn atomo(&mut self, token: &Token) -> Option<Result<Valor, ExpressaoNaoSuportada>> {
+        match token {
+            Token::Numero(n) => Some(Ok(Valor::Numero(*n))),
+            Token::Nome(nome) => Some(self.nome(nome)),
+            _ => None,
         }
     }
 
@@ -317,12 +330,11 @@ impl<'a, 'ctx> Parser<'a, 'ctx> {
             return Ok(Valor::Booleano(valor.como_numero().is_nan()));
         }
 
-        if nome == "i" {
-            return Ok(Valor::Numero(self.ctx.i as f64));
-        }
-        // `j = i + 1` no fonte: é sempre a linha seguinte à corrente.
-        if nome == "j" {
-            return Ok(Valor::Numero(self.ctx.i as f64 + 1.0));
+        // `i` e `j` (que vale `i + 1` no fonte) vêm da convenção única do laço.
+        if matches!(nome, "i" | "j") {
+            if let Some(indice) = self.ctx.fluxo(nome) {
+                return Ok(Valor::Numero(indice as f64));
+            }
         }
 
         if let Some(booleano) = contexto_de_linha(nome, self.ctx.linha(self.ctx.i as i64)) {
@@ -336,7 +348,7 @@ impl<'a, 'ctx> Parser<'a, 'ctx> {
         // Chamada de função do fonte que o spec não modela — o CNPJ alfanumérico
         // é a que aparece aqui. Distinguir da variável não resolvida importa: uma
         // se fecha publicando o cálculo, a outra só extraindo a função.
-        if self.espiar_simbolo().as_deref() == Some("(") {
+        if self.espiar_simbolo() == Some("(") {
             return Err(ExpressaoNaoSuportada(format!(
                 "função do fonte não modelada: {nome}"
             )));
@@ -364,31 +376,21 @@ impl<'a, 'ctx> Parser<'a, 'ctx> {
     }
 
     fn termo_aritmetico(&mut self) -> Result<Valor, ExpressaoNaoSuportada> {
-        let Some(token) = self.tokens.get(self.pos).cloned() else {
+        let Some(token) = self.avancar() else {
             return Err(ExpressaoNaoSuportada("índice incompleto".into()));
         };
-        match token {
-            Token::Numero(n) => {
-                self.pos += 1;
-                Ok(Valor::Numero(n))
-            }
-            Token::Nome(nome) => {
-                self.pos += 1;
-                self.nome(&nome)
-            }
-            _ => Err(ExpressaoNaoSuportada("índice não suportado".into())),
-        }
+        self.atomo(&token)
+            .unwrap_or_else(|| Err(ExpressaoNaoSuportada("índice não suportado".into())))
     }
 
     fn sufixos(&mut self, valor: Valor) -> Result<Valor, ExpressaoNaoSuportada> {
         let mut atual = valor;
         while self.consumir_simbolo(".") {
-            let Some(Token::Nome(metodo)) = self.tokens.get(self.pos).cloned() else {
+            let Some(Token::Nome(metodo)) = self.avancar() else {
                 return Err(ExpressaoNaoSuportada(
                     "acesso a propriedade não suportado".into(),
                 ));
             };
-            self.pos += 1;
 
             match metodo.as_str() {
                 "length" => {
@@ -408,10 +410,9 @@ impl<'a, 'ctx> Parser<'a, 'ctx> {
                 }
                 "replace" => {
                     self.exigir_simbolo("(")?;
-                    let Some(Token::Regex(padrao)) = self.tokens.get(self.pos).cloned() else {
+                    let Some(Token::Regex(padrao)) = self.avancar() else {
                         return Err(ExpressaoNaoSuportada("replace sem padrão literal".into()));
                     };
-                    self.pos += 1;
                     self.exigir_simbolo(",")?;
                     let substituto = self.ou()?;
                     self.exigir_simbolo(")")?;
@@ -438,7 +439,7 @@ impl<'a, 'ctx> Parser<'a, 'ctx> {
         let mut nivel = 0i32;
         while self.pos < self.tokens.len() {
             if let Token::Simbolo(s) = &self.tokens[self.pos] {
-                match s.as_str() {
+                match *s {
                     "(" | "[" => nivel += 1,
                     ")" | "]" => {
                         if nivel == 0 {
@@ -454,15 +455,28 @@ impl<'a, 'ctx> Parser<'a, 'ctx> {
         }
     }
 
-    fn espiar_simbolo(&self) -> Option<String> {
-        match self.tokens.get(self.pos) {
-            Some(Token::Simbolo(s)) => Some(s.clone()),
+    fn espiar(&self) -> Option<&Token> {
+        self.tokens.get(self.pos)
+    }
+
+    /// Consome o token corrente e o devolve.
+    fn avancar(&mut self) -> Option<Token> {
+        let token = self.tokens.get(self.pos).cloned();
+        if token.is_some() {
+            self.pos += 1;
+        }
+        token
+    }
+
+    fn espiar_simbolo(&self) -> Option<&'static str> {
+        match self.espiar() {
+            Some(Token::Simbolo(s)) => Some(s),
             _ => None,
         }
     }
 
     fn consumir_simbolo(&mut self, simbolo: &str) -> bool {
-        if self.espiar_simbolo().as_deref() == Some(simbolo) {
+        if self.espiar_simbolo() == Some(simbolo) {
             self.pos += 1;
             return true;
         }
@@ -522,7 +536,7 @@ mod testes {
     use super::*;
 
     fn linhas(v: &[&str]) -> Vec<String> {
-        v.iter().map(|s| s.to_string()).collect()
+        v.iter().map(ToString::to_string).collect()
     }
 
     #[test]
@@ -560,7 +574,7 @@ mod testes {
         // `Header_arquivo < i > Trailer_arquivo` é `(bool < i) > bool`, com duas
         // coerções: as variáveis são booleanas sobre a linha corrente.
         let l = linhas(&[
-            "23700000000000000".to_string().as_str(),
+            "23700000000000000",
             "23710000000000000",
             "23730000000000000",
             "237999990000000000",

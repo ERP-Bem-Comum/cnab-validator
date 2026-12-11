@@ -5,7 +5,8 @@
 //! casos é deliberado: regra silenciosamente aprovada cria falsa confiança.
 
 use cnab_specs::{
-    Condicao, Dobra, ModoComparacao, Parcela, Posicao, SentidoDominio, VariavelDaGuarda,
+    Calculo, Condicao, Limite, ModoComparacao, Operador, Posicao, Residuo, SentidoDominio,
+    VariavelDaGuarda,
 };
 
 use crate::expressao::{Contexto, aplicar_replace, substring};
@@ -19,63 +20,26 @@ pub fn avaliar_condicao(condicao: &Condicao, ctx: &Contexto) -> Option<bool> {
             operador,
             valor,
             comparacao,
-        } => {
-            let campo = ler_faixa(alvo, posicao, ctx)?;
-            comparar_literal(operador, &campo, valor, *comparacao)
-        }
-
+        } => avaliar_literal_fixo(alvo, posicao, *operador, valor, *comparacao, ctx),
         Condicao::Dominio {
             alvo,
             posicao,
             valores,
             sentido,
             comparacao,
-        } => {
-            let campo = ler_faixa(alvo, posicao, ctx)?;
-            let mut casa_algum = false;
-            for valor in valores {
-                casa_algum |= comparar_literal("==", &campo, valor, *comparacao)?;
-            }
-            // `permitidos` vem de conjunção de desigualdades: o erro é não casar
-            // nenhum. `proibidos` vem de disjunção de igualdades: o erro é casar.
-            Some(match sentido {
-                SentidoDominio::Permitidos => !casa_algum,
-                SentidoDominio::Proibidos => casa_algum,
-            })
-        }
-
+        } => avaliar_dominio(alvo, posicao, valores, *sentido, *comparacao, ctx),
         Condicao::Intervalo {
             alvo,
             posicao,
             limites,
             comparacao,
-        } => {
-            let campo = ler_faixa(alvo, posicao, ctx)?;
-            let mut todos = true;
-            for limite in limites {
-                todos &= comparar_literal(&limite.operador, &campo, &limite.valor, *comparacao)?;
-            }
-            Some(todos)
-        }
-
+        } => avaliar_intervalo(alvo, posicao, limites, *comparacao, ctx),
         Condicao::NumericoBranco {
             alvo,
             posicao,
-            exige: _,
             residuo,
-        } => {
-            let campo = ler_faixa(alvo, posicao, ctx)?;
-            let resto = aplicar_replace(&campo, &residuo.padrao, "").ok()?;
-            let residual = Valor::Numero(resto.chars().count() as f64);
-            let numerico_invalido = Valor::texto(&campo).como_numero().is_nan();
-            let residual_falha = comparar(
-                &residuo.operador,
-                &residual,
-                &Valor::Numero(residuo.valor as f64),
-            )?;
-            Some(numerico_invalido || residual_falha)
-        }
-
+            ..
+        } => avaliar_numerico_branco(alvo, posicao, residuo, ctx),
         Condicao::CoerenciaRegistro {
             alvo,
             posicao,
@@ -87,67 +51,36 @@ pub fn avaliar_condicao(condicao: &Condicao, ctx: &Contexto) -> Option<bool> {
         } => {
             let campo = ler_faixa(alvo, posicao, ctx)?;
             let outro = ler_faixa(outro, posicao_outro, ctx)?;
-            comparar(
-                operador,
+            Some(comparar(
+                *operador,
                 &deslocar(campo, *ajuste),
                 &deslocar(outro, *ajuste_outro),
-            )
+            ))
         }
-
         Condicao::NumeroDaLinha {
             alvo,
             posicao,
             operador,
             fluxo,
             ..
-        } => {
-            let campo = ler_faixa(alvo, posicao, ctx)?;
-            let numero = indice_de(fluxo, ctx)?;
-            // O fonte compara texto com número, e o `==` do JavaScript coage a
-            // faixa: `"000006"` passa como 6.
-            comparar(
-                operador,
-                &Valor::Texto(campo),
-                &Valor::Numero(numero as f64),
-            )
-        }
-
+        } => avaliar_numero_da_linha(alvo, posicao, *operador, fluxo, ctx),
         Condicao::TamanhoLinha {
             alvo,
             operador,
             tamanho,
-        } => {
-            let indice = resolver_indice(alvo, ctx)?;
-            let comprimento = ctx.linha(indice).chars().count();
-            comparar(
-                operador,
-                &Valor::Numero(comprimento as f64),
-                &Valor::Numero(*tamanho as f64),
-            )
-        }
-
+        } => avaliar_tamanho_linha(alvo, *operador, *tamanho, ctx),
         Condicao::DigitoVerificador {
             alvo,
             posicao,
-            base,
-            modulo,
-            dobra,
-            resultado,
             transformacao,
             ..
-        } => {
-            // A função que o fonte aplica à faixa antes de comparar não está no
-            // spec — sem ela, calcular seria inventar um resultado.
-            if transformacao.is_some() {
-                return None;
-            }
-            let esperado = calcular_digito(base, *modulo, *dobra, resultado, ctx)?;
-            let digito = ler_faixa(alvo, posicao, ctx)?;
-            // O fonte compara sem aspas contra número e com aspas contra letra;
-            // `==` cobre os dois com a mesma coerção que ele usa.
-            Some(!crate::valor::igual_js(&Valor::Texto(digito), &esperado))
-        }
-
+        } => avaliar_digito_verificador(
+            alvo,
+            posicao,
+            transformacao.is_some(),
+            &condicao.calculo()?,
+            ctx,
+        ),
         Condicao::Disjuncao { partes, .. } => {
             let mut algum = false;
             for parte in partes {
@@ -155,7 +88,6 @@ pub fn avaliar_condicao(condicao: &Condicao, ctx: &Contexto) -> Option<bool> {
             }
             Some(algum)
         }
-
         Condicao::Conjuncao { partes, .. } => {
             let mut todos = true;
             for parte in partes {
@@ -163,17 +95,134 @@ pub fn avaliar_condicao(condicao: &Condicao, ctx: &Contexto) -> Option<bool> {
             }
             Some(todos)
         }
-
         Condicao::Custom { .. } => None,
     }
 }
 
+fn avaliar_literal_fixo(
+    alvo: &str,
+    posicao: &Posicao,
+    operador: Operador,
+    valor: &str,
+    comparacao: ModoComparacao,
+    ctx: &Contexto,
+) -> Option<bool> {
+    let campo = ler_faixa(alvo, posicao, ctx)?;
+    Some(comparar_literal(operador, &campo, valor, comparacao))
+}
+
+fn avaliar_dominio(
+    alvo: &str,
+    posicao: &Posicao,
+    valores: &[String],
+    sentido: SentidoDominio,
+    comparacao: ModoComparacao,
+    ctx: &Contexto,
+) -> Option<bool> {
+    let campo = ler_faixa(alvo, posicao, ctx)?;
+    let mut casa_algum = false;
+    for valor in valores {
+        casa_algum |= comparar_literal(Operador::Igual, &campo, valor, comparacao);
+    }
+    // `permitidos` vem de conjunção de desigualdades: o erro é não casar
+    // nenhum. `proibidos` vem de disjunção de igualdades: o erro é casar.
+    Some(match sentido {
+        SentidoDominio::Permitidos => !casa_algum,
+        SentidoDominio::Proibidos => casa_algum,
+    })
+}
+
+fn avaliar_intervalo(
+    alvo: &str,
+    posicao: &Posicao,
+    limites: &[Limite],
+    comparacao: ModoComparacao,
+    ctx: &Contexto,
+) -> Option<bool> {
+    let campo = ler_faixa(alvo, posicao, ctx)?;
+    let mut todos = true;
+    for limite in limites {
+        todos &= comparar_literal(limite.operador, &campo, &limite.valor, comparacao);
+    }
+    Some(todos)
+}
+
+fn avaliar_numerico_branco(
+    alvo: &str,
+    posicao: &Posicao,
+    residuo: &Residuo,
+    ctx: &Contexto,
+) -> Option<bool> {
+    let campo = ler_faixa(alvo, posicao, ctx)?;
+    let resto = aplicar_replace(&campo, &residuo.padrao, "").ok()?;
+    let residual = Valor::Numero(resto.chars().count() as f64);
+    let numerico_invalido = Valor::texto(&campo).como_numero().is_nan();
+    let residual_falha = comparar(
+        residuo.operador,
+        &residual,
+        &Valor::Numero(residuo.valor as f64),
+    );
+    Some(numerico_invalido || residual_falha)
+}
+
+fn avaliar_numero_da_linha(
+    alvo: &str,
+    posicao: &Posicao,
+    operador: Operador,
+    fluxo: &str,
+    ctx: &Contexto,
+) -> Option<bool> {
+    let campo = ler_faixa(alvo, posicao, ctx)?;
+    let numero = indice_de(fluxo, ctx)?;
+    // O fonte compara texto com número, e o `==` do JavaScript coage a
+    // faixa: `"000006"` passa como 6.
+    Some(comparar(
+        operador,
+        &Valor::Texto(campo),
+        &Valor::Numero(numero as f64),
+    ))
+}
+
+fn avaliar_tamanho_linha(
+    alvo: &str,
+    operador: Operador,
+    tamanho: usize,
+    ctx: &Contexto,
+) -> Option<bool> {
+    let indice = resolver_indice(alvo, ctx)?;
+    let comprimento = ctx.linha(indice).chars().count();
+    Some(comparar(
+        operador,
+        &Valor::Numero(comprimento as f64),
+        &Valor::Numero(tamanho as f64),
+    ))
+}
+
+fn avaliar_digito_verificador(
+    alvo: &str,
+    posicao: &Posicao,
+    tem_transformacao: bool,
+    calculo: &Calculo,
+    ctx: &Contexto,
+) -> Option<bool> {
+    // A função que o fonte aplica à faixa antes de comparar não está no
+    // spec — sem ela, calcular seria inventar um resultado.
+    if tem_transformacao {
+        return None;
+    }
+    let esperado = calcular_digito(calculo, ctx)?;
+    let digito = ler_faixa(alvo, posicao, ctx)?;
+    // O fonte compara sem aspas contra número e com aspas contra letra;
+    // `==` cobre os dois com a mesma coerção que ele usa.
+    Some(!crate::valor::igual_js(&Valor::Texto(digito), &esperado))
+}
+
 fn comparar_literal(
-    operador: &str,
+    operador: Operador,
     campo: &str,
     valor: &str,
     comparacao: ModoComparacao,
-) -> Option<bool> {
+) -> bool {
     // Comparação frouxa é a do fonte contra literal sem aspas: o JavaScript
     // converte a faixa lida para número antes de comparar, e é isso que faz
     // `" 1"` passar como `01` e o campo em branco valer zero.
@@ -186,12 +235,13 @@ fn comparar_literal(
 
 /// Resto da soma ponderada, primeira metade do cálculo do dígito. O fonte também
 /// o compara direto, sem virar dígito, para escolher qual regra aplicar.
-pub fn calcular_resto(
-    base: &[Parcela],
-    modulo: i64,
-    dobra: Option<Dobra>,
-    ctx: &Contexto,
-) -> Option<f64> {
+pub fn calcular_resto(calculo: &Calculo, ctx: &Contexto) -> Option<f64> {
+    let Calculo {
+        base,
+        modulo,
+        dobra,
+        ..
+    } = *calculo;
     if modulo == 0 {
         return None;
     }
@@ -203,14 +253,7 @@ pub fn calcular_resto(
 
     let mut soma = 0.0;
     for parcela in base {
-        let campo = ler_faixa(
-            &parcela.alvo,
-            &Posicao {
-                inicio0: parcela.inicio0,
-                fim0: parcela.fim0,
-            },
-            ctx,
-        )?;
+        let campo = ler_faixa(&parcela.alvo, &parcela.posicao(), ctx)?;
         let produto = Valor::texto(campo).como_numero() * parcela.peso as f64;
         // O fonte reduz parcela a parcela, antes de somar: reduzir o total daria
         // outro número.
@@ -226,24 +269,18 @@ pub fn calcular_resto(
     Some(soma % modulo as f64)
 }
 
-pub fn calcular_digito(
-    base: &[Parcela],
-    modulo: i64,
-    dobra: Option<Dobra>,
-    resultado: &[cnab_specs::FaixaDeResto],
-    ctx: &Contexto,
-) -> Option<Valor> {
-    let resto = calcular_resto(base, modulo, dobra, ctx)?;
+pub fn calcular_digito(calculo: &Calculo, ctx: &Contexto) -> Option<Valor> {
+    let resto = calcular_resto(calculo, ctx)?;
 
     // A ordem do fonte é a ordem de avaliação: a última atribuição que casa vence.
     let mut esperado: Option<Valor> = None;
-    for faixa in resultado {
-        let casa = match (&faixa.operador, faixa.resto) {
+    for faixa in calculo.resultado {
+        let casa = match (faixa.operador, faixa.resto) {
             (Some(operador), Some(valor)) => comparar(
                 operador,
                 &Valor::Numero(resto),
                 &Valor::Numero(valor as f64),
-            )?,
+            ),
             _ => true,
         };
         if !casa {
@@ -298,16 +335,10 @@ fn literal_entre_aspas(s: &str) -> Option<&str> {
 pub fn resolver_variaveis(variaveis: &[VariavelDaGuarda], ctx: &Contexto) -> Vec<(String, Valor)> {
     let mut resolvidas = Vec::new();
     for variavel in variaveis {
+        let calculo = variavel.calculo();
         let valor = match variavel {
-            VariavelDaGuarda::DigitoVerificador {
-                base,
-                modulo,
-                resultado,
-                ..
-            } => calcular_digito(base, *modulo, variavel.dobra(), resultado, ctx),
-            VariavelDaGuarda::Resto { base, modulo, .. } => {
-                calcular_resto(base, *modulo, variavel.dobra(), ctx).map(Valor::Numero)
-            }
+            VariavelDaGuarda::DigitoVerificador { .. } => calcular_digito(&calculo, ctx),
+            VariavelDaGuarda::Resto { .. } => calcular_resto(&calculo, ctx).map(Valor::Numero),
         };
         if let Some(valor) = valor {
             resolvidas.push((variavel.nome().to_string(), valor));
@@ -345,7 +376,7 @@ fn indice_de(expressao: &str, ctx: &Contexto) -> Option<i64> {
 
     if let Some((nome, resto)) = expressao.split_once(['+', '-']) {
         let operador = expressao.as_bytes()[nome.len()];
-        let base = variavel_de_indice(nome.trim(), ctx)?;
+        let base = ctx.fluxo(nome.trim())?;
         let passo: i64 = resto.trim().parse().ok()?;
         return Some(if operador == b'+' {
             base + passo
@@ -354,24 +385,13 @@ fn indice_de(expressao: &str, ctx: &Contexto) -> Option<i64> {
         });
     }
 
-    variavel_de_indice(expressao, ctx)
-}
-
-fn variavel_de_indice(nome: &str, ctx: &Contexto) -> Option<i64> {
-    match nome {
-        "i" => Some(ctx.i as i64),
-        // `j = i + 1` no fonte.
-        "j" => Some(ctx.i as i64 + 1),
-        outro => match ctx.variaveis.get(outro) {
-            Some(Valor::Numero(n)) => Some(*n as i64),
-            _ => None,
-        },
-    }
+    ctx.fluxo(expressao)
 }
 
 #[cfg(test)]
 mod testes {
     use super::*;
+    use cnab_specs::{Dobra, Parcela};
 
     fn coerencia(ajuste: Option<i64>, ajuste_outro: Option<i64>) -> Condicao {
         Condicao::CoerenciaRegistro {
@@ -380,7 +400,7 @@ mod testes {
                 inicio0: 0,
                 fim0: 6,
             },
-            operador: "!=".into(),
+            operador: Operador::Diferente,
             outro: "res[1]".into(),
             posicao_outro: Posicao {
                 inicio0: 0,
@@ -436,13 +456,13 @@ mod testes {
                 inicio0: 0,
                 fim0: 6,
             },
-            operador: "!=".into(),
+            operador: Operador::Diferente,
             fluxo: "j".into(),
             variavel: "qtde_linha".into(),
         };
         let arquivo: Vec<String> = ["", "", "", "", "", "000006"]
             .iter()
-            .map(|l| l.to_string())
+            .map(ToString::to_string)
             .collect();
         assert_eq!(
             avaliar_condicao(&condicao, &Contexto::novo(&arquivo, 5)),
@@ -452,6 +472,35 @@ mod testes {
             avaliar_condicao(&condicao, &Contexto::novo(&arquivo, 4)),
             Some(true)
         );
+    }
+
+    #[test]
+    fn resolve_o_indice_pela_convencao_do_laco() {
+        let arquivo: Vec<String> = Vec::new();
+        let mut ctx = Contexto::novo(&arquivo, 4);
+        ctx.variaveis.insert("n".into(), Valor::Numero(7.0));
+        ctx.variaveis.insert("t".into(), Valor::texto("7"));
+        let casos = [
+            ("res[0]", Some(0)),
+            ("res[i]", Some(4)),
+            ("res[j]", Some(5)),
+            ("res[i + 2]", Some(6)),
+            ("res[i+2]", Some(6)),
+            ("res[j - 1]", Some(4)),
+            ("res[ i ]", Some(4)),
+            ("res[n]", Some(7)),
+            ("res[-1]", Some(-1)),
+            ("res[x]", None),
+            ("res[t]", None),
+            ("res[i + x]", None),
+            ("res[i + 1 + 1]", None),
+            ("res[]", None),
+            ("i", None),
+            ("res[i", None),
+        ];
+        for (alvo, esperado) in casos {
+            assert_eq!(resolver_indice(alvo, &ctx), esperado, "{alvo}");
+        }
     }
 
     #[test]
@@ -480,8 +529,14 @@ mod testes {
             limite: 9,
             subtrai: 9,
         };
-        assert_eq!(calcular_resto(&base, 10, Some(dobra), &ctx), Some(6.0));
-        assert_eq!(calcular_resto(&base, 10, None, &ctx), Some(4.0));
+        let calculo = |dobra| Calculo {
+            base: &base,
+            modulo: 10,
+            dobra,
+            resultado: &[],
+        };
+        assert_eq!(calcular_resto(&calculo(Some(dobra)), &ctx), Some(6.0));
+        assert_eq!(calcular_resto(&calculo(None), &ctx), Some(4.0));
     }
 
     #[test]

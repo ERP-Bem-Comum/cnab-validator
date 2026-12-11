@@ -62,30 +62,22 @@ const CODIGO_RETORNO_PADRAO: &str = "2";
 /// dígitos concatenados, e o que se perde ao tratá-lo como um só costuma ser a
 /// causa secundária da recusa.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, default)]
 pub struct Cenario {
     /// Ocorrências de todo registro de detalhe que não tenha override.
-    #[serde(default)]
     pub padrao: Vec<String>,
     /// Ocorrências por número de linha (1-based, como as mensagens do validador).
-    #[serde(default)]
     pub por_linha: BTreeMap<usize, Vec<String>>,
     /// Ocorrências do envelope — header e trailer, de arquivo e de lote.
     ///
     /// Separado do detalhe de propósito: recusa de envelope é o caso que um
     /// consumidor que varre só o detalhe não enxerga, e simular isso é metade da
     /// razão de este gerador existir.
-    #[serde(default)]
     pub envelope: Vec<String>,
     /// Valor do código de remessa/retorno (coluna 143 do header de arquivo).
     ///
     /// Default `2`. É o único campo cujo valor não sai do fonte do banco.
-    #[serde(default = "codigo_retorno_padrao")]
     pub codigo_retorno: String,
-}
-
-fn codigo_retorno_padrao() -> String {
-    CODIGO_RETORNO_PADRAO.to_string()
 }
 
 impl Default for Cenario {
@@ -94,7 +86,7 @@ impl Default for Cenario {
             padrao: Vec::new(),
             por_linha: BTreeMap::new(),
             envelope: Vec::new(),
-            codigo_retorno: codigo_retorno_padrao(),
+            codigo_retorno: CODIGO_RETORNO_PADRAO.to_string(),
         }
     }
 }
@@ -115,13 +107,18 @@ pub struct Escrita {
     pub ocorrencias: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ErroDeGeracao {
     /// O layout de retorno não traz o campo de ocorrências.
+    #[error("o layout de retorno não traz o campo de ocorrências; sem ele não há onde escrever")]
     SemCampoDeOcorrencias,
     /// Código que o validador do banco não decodifica. Escrever um deles
     /// produziria um arquivo que *parece* certo e que o banco lê como
     /// desconhecido — exatamente o que o catálogo existe para evitar.
+    #[error(
+        "o código '{codigo}' não é decodificado pelo validador do banco: \
+         ele o leria como desconhecido"
+    )]
     CodigoForaDoCatalogo { codigo: String },
     /// Código que existe no catálogo mas **não naquela fatia**.
     ///
@@ -129,59 +126,28 @@ pub enum ErroDeGeracao {
     /// Efetivado", o código mais provável num cenário de sucesso — só é
     /// reconhecido na primeira. Escrito na terceira, o banco o leria como
     /// desconhecido, e o arquivo passaria por qualquer inspeção visual.
+    #[error(
+        "o código '{codigo}' não é decodificado na fatia {fatia}; o fonte o \
+         reconhece em {reconhecido_em:?}"
+    )]
     CodigoForaDaFatia {
         codigo: String,
         fatia: u32,
         reconhecido_em: Vec<u32>,
     },
     /// Mais códigos do que o campo comporta.
+    #[error("o campo comporta {cabem} ocorrências e foram pedidas {pedidas}")]
     OcorrenciasDemais { pedidas: usize, cabem: usize },
     /// Código com largura diferente da fatia que o receberia.
+    #[error("o código '{codigo}' não tem os {esperada} dígitos da fatia")]
     LarguraInvalida { codigo: String, esperada: usize },
     /// Linha citada no cenário que não existe no arquivo.
+    #[error("o cenário cita a linha {linha}, e o arquivo tem {total}")]
     LinhaInexistente { linha: usize, total: usize },
     /// Remessa sem nenhuma linha.
+    #[error("a remessa não tem nenhuma linha")]
     RemessaVazia,
 }
-
-impl std::fmt::Display for ErroDeGeracao {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::SemCampoDeOcorrencias => write!(
-                f,
-                "o layout de retorno não traz o campo de ocorrências; sem ele não há onde escrever"
-            ),
-            Self::CodigoForaDoCatalogo { codigo } => write!(
-                f,
-                "o código '{codigo}' não é decodificado pelo validador do banco: \
-                 ele o leria como desconhecido"
-            ),
-            Self::CodigoForaDaFatia {
-                codigo,
-                fatia,
-                reconhecido_em,
-            } => write!(
-                f,
-                "o código '{codigo}' não é decodificado na fatia {fatia}; o fonte o \
-                 reconhece em {reconhecido_em:?}"
-            ),
-            Self::OcorrenciasDemais { pedidas, cabem } => write!(
-                f,
-                "o campo comporta {cabem} ocorrências e foram pedidas {pedidas}"
-            ),
-            Self::LarguraInvalida { codigo, esperada } => write!(
-                f,
-                "o código '{codigo}' não tem os {esperada} dígitos da fatia"
-            ),
-            Self::LinhaInexistente { linha, total } => {
-                write!(f, "o cenário cita a linha {linha}, e o arquivo tem {total}")
-            }
-            Self::RemessaVazia => write!(f, "a remessa não tem nenhuma linha"),
-        }
-    }
-}
-
-impl std::error::Error for ErroDeGeracao {}
 
 /// Gera o retorno de uma remessa.
 ///
@@ -198,43 +164,27 @@ pub fn gerar(
 
     let campo = campo_de_ocorrencias(layout_retorno).ok_or(ErroDeGeracao::SemCampoDeOcorrencias)?;
 
-    for (linha, codigos) in &cenario.por_linha {
-        if *linha == 0 || *linha > linhas.len() {
-            return Err(ErroDeGeracao::LinhaInexistente {
-                linha: *linha,
-                total: linhas.len(),
-            });
-        }
-        conferir(codigos, campo)?;
-    }
-    conferir(&cenario.padrao, campo)?;
-    conferir(&cenario.envelope, campo)?;
+    validar_cenario(cenario, campo, linhas.len())?;
 
     let mut saida = Vec::with_capacity(linhas.len());
     let mut escritas = Vec::new();
 
     for (indice, linha) in linhas.iter().enumerate() {
         let numero = indice + 1;
-        let registro = tipo_de_registro(linha);
+        let tipo = TipoRegistro::da_linha(linha);
+        let registro = tipo.nome();
 
         // O campo só é escrito onde o validador o lê. Fora daí, escrever seria
         // inventar conteúdo numa faixa que o banco não decodifica ali.
-        let lido_aqui = campo
-            .registros_lidos
-            .iter()
-            .any(|r| r == registro || (r == "detalhe" && registro == "detalhe"));
+        let lido_aqui = campo.registros_lidos.iter().any(|r| r == registro);
 
-        let codigos = match cenario.por_linha.get(&numero) {
-            Some(c) => c.clone(),
-            None if registro == "detalhe" => cenario.padrao.clone(),
-            None => cenario.envelope.clone(),
-        };
+        let codigos = codigos_da_linha(cenario, numero, tipo);
 
         let mut atual = linha.clone();
 
         // O header de arquivo deixa de se declarar remessa. Sem isto o próprio
         // validador do banco lê o arquivo como remessa devolvida por engano.
-        if registro == "header-arquivo" && !cenario.codigo_retorno.is_empty() {
+        if tipo == TipoRegistro::HeaderArquivo && !cenario.codigo_retorno.is_empty() {
             atual = marcar_como_retorno(&atual, &cenario.codigo_retorno);
         }
 
@@ -243,11 +193,11 @@ pub fn gerar(
             continue;
         }
 
-        saida.push(escrever(&atual, campo, &codigos));
+        saida.push(escrever(&atual, campo, codigos));
         escritas.push(Escrita {
             linha: numero,
             registro: registro.to_string(),
-            ocorrencias: codigos,
+            ocorrencias: codigos.to_vec(),
         });
     }
 
@@ -257,6 +207,35 @@ pub fn gerar(
     conteudo.push_str("\r\n");
 
     Ok(Geracao { conteudo, escritas })
+}
+
+/// Confere o cenário inteiro contra o catálogo antes de escrever qualquer linha.
+fn validar_cenario(
+    cenario: &Cenario,
+    campo: &CampoDominio,
+    total_linhas: usize,
+) -> Result<(), ErroDeGeracao> {
+    for (linha, codigos) in &cenario.por_linha {
+        if *linha == 0 || *linha > total_linhas {
+            return Err(ErroDeGeracao::LinhaInexistente {
+                linha: *linha,
+                total: total_linhas,
+            });
+        }
+        conferir(codigos, campo)?;
+    }
+    conferir(&cenario.padrao, campo)?;
+    conferir(&cenario.envelope, campo)
+}
+
+/// As ocorrências que o cenário pede para a linha: o override dela, ou o padrão
+/// do detalhe, ou o do envelope.
+fn codigos_da_linha(cenario: &Cenario, numero: usize, tipo: TipoRegistro) -> &[String] {
+    match cenario.por_linha.get(&numero) {
+        Some(codigos) => codigos,
+        None if tipo == TipoRegistro::Detalhe => &cenario.padrao,
+        None => &cenario.envelope,
+    }
 }
 
 /// O campo de ocorrências do catálogo, que é de onde sai tudo que este crate sabe.
@@ -271,8 +250,8 @@ fn conferir(codigos: &[String], campo: &CampoDominio) -> Result<(), ErroDeGeraca
             cabem: campo.slots.len(),
         });
     }
-    for (posicao, codigo) in codigos.iter().enumerate() {
-        let largura = campo.slots[posicao].fim0 - campo.slots[posicao].inicio0;
+    for (codigo, slot) in codigos.iter().zip(&campo.slots) {
+        let largura = slot.posicao().largura();
         if codigo.chars().count() != largura {
             return Err(ErroDeGeracao::LarguraInvalida {
                 codigo: codigo.clone(),
@@ -286,7 +265,7 @@ fn conferir(codigos: &[String], campo: &CampoDominio) -> Result<(), ErroDeGeraca
         };
         // Existir no catálogo não basta: o fonte não decodifica todos os códigos
         // em todas as cinco fatias.
-        let fatia = campo.slots[posicao].ordem;
+        let fatia = slot.ordem;
         if !entrada.slots.contains(&fatia) {
             return Err(ErroDeGeracao::CodigoForaDaFatia {
                 codigo: codigo.clone(),
@@ -304,45 +283,77 @@ fn conferir(codigos: &[String], campo: &CampoDominio) -> Result<(), ErroDeGeraca
 /// banco decodifica ("Débito Efetivado"), e preencher com ele diria algo que o
 /// cenário não pediu.
 fn escrever(linha: &str, campo: &CampoDominio, codigos: &[String]) -> String {
-    let mut chars: Vec<char> = linha.chars().collect();
-    let fim = campo.slots.iter().map(|s| s.fim0).max().unwrap_or(0);
-    if chars.len() < fim {
-        chars.resize(fim, ' ');
-    }
-
+    let mut atual = linha.to_string();
     for (posicao, slot) in campo.slots.iter().enumerate() {
-        let valor: Vec<char> = match codigos.get(posicao) {
-            Some(codigo) => codigo.chars().collect(),
-            None => vec![' '; slot.fim0 - slot.inicio0],
+        let valor = match codigos.get(posicao) {
+            Some(codigo) => codigo.clone(),
+            None => " ".repeat(slot.posicao().largura()),
         };
-        for (deslocamento, c) in valor.into_iter().enumerate() {
-            chars[slot.inicio0 + deslocamento] = c;
-        }
+        atual = sobrescrever(&atual, slot.inicio0, &valor, Some(' '));
     }
-
-    chars.into_iter().collect()
+    atual
 }
 
 fn marcar_como_retorno(linha: &str, codigo: &str) -> String {
-    let mut chars: Vec<char> = linha.chars().collect();
-    if chars.len() <= CODIGO_REMESSA_RETORNO {
-        return linha.to_string();
+    match codigo.chars().next() {
+        // Linha curta fica intacta: não há coluna 143 para virar.
+        Some(c) => sobrescrever(linha, CODIGO_REMESSA_RETORNO, &c.to_string(), None),
+        None => linha.to_string(),
     }
-    if let Some(c) = codigo.chars().next() {
-        chars[CODIGO_REMESSA_RETORNO] = c;
+}
+
+/// Troca o trecho que começa em `inicio` por `texto`, em caracteres.
+///
+/// Com `preencher`, a linha curta é estendida com esse caractere até caber; sem
+/// ele, linha curta demais fica como veio.
+fn sobrescrever(linha: &str, inicio: usize, texto: &str, preencher: Option<char>) -> String {
+    let mut chars: Vec<char> = linha.chars().collect();
+    let fim = inicio + texto.chars().count();
+    if chars.len() < fim {
+        match preencher {
+            Some(c) => chars.resize(fim, c),
+            None => return linha.to_string(),
+        }
+    }
+    for (deslocamento, c) in texto.chars().enumerate() {
+        chars[inicio + deslocamento] = c;
     }
     chars.into_iter().collect()
 }
 
 /// Tipo de registro pela posição 008 do CNAB 240, que é a mesma taxonomia que o
 /// spec usa em `registros_lidos`.
-fn tipo_de_registro(linha: &str) -> &'static str {
-    match linha.chars().nth(7) {
-        Some('0') => "header-arquivo",
-        Some('1') => "header-lote",
-        Some('3') => "detalhe",
-        Some('5') => "trailer-lote",
-        Some('9') => "trailer-arquivo",
-        _ => "nao-classificado",
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TipoRegistro {
+    HeaderArquivo,
+    HeaderLote,
+    Detalhe,
+    TrailerLote,
+    TrailerArquivo,
+    NaoClassificado,
+}
+
+impl TipoRegistro {
+    fn da_linha(linha: &str) -> Self {
+        match linha.chars().nth(7) {
+            Some('0') => Self::HeaderArquivo,
+            Some('1') => Self::HeaderLote,
+            Some('3') => Self::Detalhe,
+            Some('5') => Self::TrailerLote,
+            Some('9') => Self::TrailerArquivo,
+            _ => Self::NaoClassificado,
+        }
+    }
+
+    /// O nome que o spec usa em `registros_lidos`.
+    fn nome(self) -> &'static str {
+        match self {
+            Self::HeaderArquivo => "header-arquivo",
+            Self::HeaderLote => "header-lote",
+            Self::Detalhe => "detalhe",
+            Self::TrailerLote => "trailer-lote",
+            Self::TrailerArquivo => "trailer-arquivo",
+            Self::NaoClassificado => "nao-classificado",
+        }
     }
 }

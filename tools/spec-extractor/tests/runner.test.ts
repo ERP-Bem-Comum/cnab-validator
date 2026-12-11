@@ -4,19 +4,14 @@ import { readFileSync } from "node:fs";
 import { aplicarSpec, separarLinhas } from "../src/runner/index.js";
 import { avaliarCondicao, calcularResto } from "../src/runner/condicao.js";
 import { avaliarExpressao, ExpressaoNaoSuportada } from "../src/runner/expressao.js";
-import type { DslRule } from "../src/rule-mapper.js";
-
-function carregarSpec(layout: string): DslRule[] {
-  const url = new URL(`../../specs/layouts/${layout}.json`, import.meta.url);
-  return JSON.parse(readFileSync(url, "utf-8")).regras as DslRule[];
-}
+import { carregarRegras } from "../src/spec-io.js";
 
 function carregarArquivo(nome: string): string[] {
   const url = new URL(`./fixtures/corpus/${nome}`, import.meta.url);
   return separarLinhas(readFileSync(url, "utf-8"));
 }
 
-const multipag = carregarSpec("multipag");
+const multipag = carregarRegras("multipag");
 
 describe("runner de conformidade", () => {
   it("CA2 — arquivo correto de crédito em conta não produz achado", () => {

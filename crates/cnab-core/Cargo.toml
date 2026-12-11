@@ -10,6 +10,8 @@ repository.workspace = true
 [dependencies]
 cnab-specs = { path = "../cnab-specs" }
 serde.workspace = true
+thiserror.workspace = true
 
 [dev-dependencies]
+cnab-testes = { path = "../cnab-testes" }
 serde_json.workspace = true

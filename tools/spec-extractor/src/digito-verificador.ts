@@ -1,4 +1,4 @@
-import type { DslCondition, DslRule } from "./rule-mapper.js";
+import type { CondicaoDe, DslRule } from "./rule-mapper.js";
 
 /**
  * Cálculo do dígito verificador de agência e de conta, **derivado do spec**.
@@ -63,10 +63,7 @@ export function parametrosDoSpec(
       throw new Error(`Spec não tem regra de módulo 11 para ${documento} em ${registro}`);
     }
 
-    const referencia = doDocumento[0].condicao as Extract<
-      DslCondition,
-      { tipo: "digito_verificador" }
-    >;
+    const referencia = doDocumento[0].condicao as CondicaoDe<"digito_verificador">;
     const banco = doDocumento
       .map((r) => r.condicao_guarda?.match(REGEX_BANCO_DA_GUARDA)?.[1])
       .find((b): b is string => Boolean(b));
@@ -137,7 +134,7 @@ export function restoDe(valor: string, parametros: ParametrosDigito): number | n
 
 /** Percorre os ramos na ordem do fonte: a última atribuição que casa é a que vale. */
 function digitoEsperado(
-  condicao: Extract<DslCondition, { tipo: "digito_verificador" }>,
+  condicao: CondicaoDe<"digito_verificador">,
   resto: number
 ): string | null {
   let esperado: string | null = null;

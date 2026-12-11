@@ -4,9 +4,9 @@ import { join } from "node:path";
 import {
   ASSETS_DIR,
   FAMILIA_POR_FUNCAO,
-  LAYOUTS_DO_CICLO,
-  MAPEAMENTO_FUNCOES,
+  FUNCOES_DO_CICLO,
   MODO_POR_FUNCAO,
+  type FamiliaLayout,
   SPECS_DIR,
   VALIDADOR_URL,
 } from "./config.js";
@@ -22,6 +22,7 @@ import { extractRulesFromFunction } from "./ast-walker.js";
 import { extrairTabelasDeDominio } from "./dominio-extractor.js";
 import { mapearCampos, type CampoDominio } from "./dominio-mapper.js";
 import { mapToDsl } from "./rule-mapper.js";
+import { escreverJson } from "./spec-io.js";
 import { writeSpecs } from "./spec-generator.js";
 
 /**
@@ -71,28 +72,29 @@ function buildFunctionIndex(
   sources: Map<string, string>,
   inlineScripts: InlineScript[]
 ): Map<string, FunctionSource[]> {
+  // Os scripts externos vêm antes dos inline: a ordem decide qual fonte vence
+  // quando uma função aparece em mais de um (veja `findFunctionSource`).
+  const todos: FunctionSource[] = [
+    ...Array.from(sources, ([url, content]) => ({
+      source: content,
+      fonte: url,
+      lineOffset: 0,
+    })),
+    ...inlineScripts.map((script) => ({
+      source: script.code,
+      fonte: "inline",
+      lineOffset: script.lineOffset,
+    })),
+  ];
+
   const index = new Map<string, FunctionSource[]>();
-
-  for (const [url, content] of sources) {
-    for (const name of extractNamedFunctions(content).keys()) {
+  for (const origem of todos) {
+    for (const name of extractNamedFunctions(origem.source).keys()) {
       const entry = index.get(name) ?? [];
-      entry.push({ source: content, fonte: url, lineOffset: 0 });
+      entry.push(origem);
       index.set(name, entry);
     }
   }
-
-  for (const script of inlineScripts) {
-    for (const name of extractNamedFunctions(script.code).keys()) {
-      const entry = index.get(name) ?? [];
-      entry.push({
-        source: script.code,
-        fonte: "inline",
-        lineOffset: script.lineOffset,
-      });
-      index.set(name, entry);
-    }
-  }
-
   return index;
 }
 
@@ -116,6 +118,46 @@ function findFunctionSource(
   return matches[0];
 }
 
+function processarTabelas(
+  found: FunctionSource,
+  funcName: string,
+  layout: string,
+  familia: FamiliaLayout,
+  rulesByLayout: Record<string, ReturnType<typeof mapToDsl>[]>,
+  camposByLayout: Record<string, CampoDominio[]>,
+  logger: Logger
+): void {
+  const tabelas = extrairTabelasDeDominio(found.source, funcName, found.lineOffset);
+  const campos = mapearCampos(tabelas, layout, funcName, familia);
+  camposByLayout[layout] = camposByLayout[layout] ?? [];
+  camposByLayout[layout].push(...campos);
+  // Só este ramo cria a lista de regras sem acrescentar nenhuma: é o que faz o layout
+  // de retorno (sem regras) aparecer em `index.json`, e na ordem em que é visitado.
+  rulesByLayout[layout] = rulesByLayout[layout] ?? [];
+  const entradas = campos.reduce((soma, c) => soma + c.entradas.length, 0);
+  logger.log(`${funcName}: ${campos.length} campos (${entradas} códigos) -> ${layout}`);
+}
+
+function processarRegras(
+  found: FunctionSource,
+  funcName: string,
+  layout: string,
+  familia: FamiliaLayout,
+  rulesByLayout: Record<string, ReturnType<typeof mapToDsl>[]>,
+  logger: Logger
+): void {
+  const rawRules = extractRulesFromFunction(
+    found.source,
+    funcName,
+    found.lineOffset,
+    familia
+  );
+  const dslRules = rawRules.map((r) => mapToDsl(r, layout, logger));
+  rulesByLayout[layout] = rulesByLayout[layout] ?? [];
+  rulesByLayout[layout].push(...dslRules);
+  logger.log(`${funcName}: ${dslRules.length} regras -> ${layout}`);
+}
+
 export function runPipeline(
   sources: Map<string, string>,
   options: {
@@ -133,43 +175,21 @@ export function runPipeline(
   const rulesByLayout: Record<string, ReturnType<typeof mapToDsl>[]> = {};
   const camposByLayout: Record<string, CampoDominio[]> = {};
 
-  for (const [funcName, layout] of Object.entries(MAPEAMENTO_FUNCOES)) {
-    if (
-      !LAYOUTS_DO_CICLO.includes(layout as (typeof LAYOUTS_DO_CICLO)[number])
-    ) {
-      continue;
-    }
-
+  for (const [funcName, layout] of FUNCOES_DO_CICLO) {
     const found = findFunctionSource(funcName, functionIndex, logger);
     if (!found) {
       logger.warn(`Função não encontrada: ${funcName}`);
       continue;
     }
 
-    const familia = FAMILIA_POR_FUNCAO[funcName as keyof typeof FAMILIA_POR_FUNCAO];
+    const familia = FAMILIA_POR_FUNCAO[funcName];
 
     // O arquivo de retorno não tem a forma "condição → mensagem": é dicionário.
-    if (MODO_POR_FUNCAO[funcName as keyof typeof MODO_POR_FUNCAO] === "tabelas") {
-      const tabelas = extrairTabelasDeDominio(found.source, funcName, found.lineOffset);
-      const campos = mapearCampos(tabelas, layout, funcName, familia);
-      camposByLayout[layout] = camposByLayout[layout] ?? [];
-      camposByLayout[layout].push(...campos);
-      rulesByLayout[layout] = rulesByLayout[layout] ?? [];
-      const entradas = campos.reduce((soma, c) => soma + c.entradas.length, 0);
-      logger.log(`${funcName}: ${campos.length} campos (${entradas} códigos) -> ${layout}`);
-      continue;
+    if (MODO_POR_FUNCAO[funcName] === "tabelas") {
+      processarTabelas(found, funcName, layout, familia, rulesByLayout, camposByLayout, logger);
+    } else {
+      processarRegras(found, funcName, layout, familia, rulesByLayout, logger);
     }
-
-    const rawRules = extractRulesFromFunction(
-      found.source,
-      funcName,
-      found.lineOffset,
-      familia
-    );
-    const dslRules = rawRules.map((r) => mapToDsl(r, layout, logger));
-    rulesByLayout[layout] = rulesByLayout[layout] ?? [];
-    rulesByLayout[layout].push(...dslRules);
-    logger.log(`${funcName}: ${dslRules.length} regras -> ${layout}`);
   }
 
   return { assetUrls, sources, rulesByLayout, camposByLayout };
@@ -240,10 +260,7 @@ function writeBaseline(contents: string[], urls: string[]): string {
     sha256: hash.digest("hex"),
     fontes: urls,
   };
-  writeFileSync(
-    join(ASSETS_DIR, "baseline.json"),
-    JSON.stringify(baseline, null, 2) + "\n"
-  );
+  escreverJson(join(ASSETS_DIR, "baseline.json"), baseline);
   console.log(`Baseline SHA-256: ${baseline.sha256}`);
   return baseline.sha256;
 }

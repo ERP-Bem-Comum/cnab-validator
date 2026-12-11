@@ -26,7 +26,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use cnab_core::{Achado, NaoAvaliada, aplicar_spec, separar_linhas};
 use cnab_retorno::{Cenario, ErroDeGeracao};
-use cnab_specs::Catalogo;
+use cnab_specs::{Catalogo, Layout};
 use serde::{Deserialize, Serialize};
 
 use crate::arquivo::{Conformidade, LinhaForaDoTamanho};
@@ -34,6 +34,15 @@ use crate::arquivo::{Conformidade, LinhaForaDoTamanho};
 #[derive(Clone)]
 pub struct Estado {
     pub catalogo: Arc<Catalogo>,
+}
+
+impl Estado {
+    /// O layout pedido, ou o erro que lista os que existem.
+    fn layout(&self, nome: &str) -> Result<&Layout, Erro> {
+        self.catalogo
+            .layout(nome)
+            .ok_or_else(|| Erro::layout_desconhecido(nome, self))
+    }
 }
 
 pub fn rotas(catalogo: Arc<Catalogo>) -> Router {
@@ -119,11 +128,8 @@ async fn validar(
     State(estado): State<Estado>,
     Query(parametros): Query<ParametrosValidacao>,
     corpo: axum::body::Bytes,
-) -> Result<Response, Erro> {
-    let layout = estado
-        .catalogo
-        .layout(&parametros.layout)
-        .ok_or_else(|| Erro::layout_desconhecido(&parametros.layout, &estado))?;
+) -> Result<axum::Json<Veredito>, Erro> {
+    let layout = estado.layout(&parametros.layout)?;
 
     if layout.regras.is_empty() {
         return Err(Erro::nao_valida_remessa(&parametros.layout));
@@ -136,16 +142,7 @@ async fn validar(
     let delimitador = arquivo::conferir_delimitador(&texto);
     let linhas = separar_linhas(&texto);
 
-    let entrada = estado
-        .catalogo
-        .indice
-        .layouts
-        .iter()
-        .find(|l| l.layout == parametros.layout);
-    let tamanhos = entrada
-        .map(|l| l.tamanhos_linha.clone())
-        .unwrap_or_default();
-    let fora_do_tamanho = arquivo::linhas_fora_do_tamanho(&linhas, &tamanhos);
+    let fora_do_tamanho = arquivo::linhas_fora_do_tamanho(&linhas, &layout.tamanhos_linha);
 
     let relatorio = aplicar_spec(&layout.regras, &linhas);
 
@@ -163,23 +160,27 @@ async fn validar(
         nao_avaliadas: relatorio.nao_avaliadas,
     };
 
-    Ok(axum::Json(veredito).into_response())
+    Ok(axum::Json(veredito))
 }
 
 /// Layout de retorno a usar. Só existe um hoje, e é o default; o parâmetro
 /// existe para o dia em que houver outro, e não para ser adivinhado depois.
 #[derive(Debug, Deserialize)]
+#[serde(default)]
 struct ParametrosRetorno {
-    #[serde(default = "retorno_padrao")]
     layout: String,
     /// Quando `true`, devolve JSON com o arquivo e o que foi escrito, em vez do
     /// arquivo cru. Útil para conferir o cenário sem abrir o arquivo.
-    #[serde(default)]
     detalhado: bool,
 }
 
-fn retorno_padrao() -> String {
-    "retorno-multipag".to_string()
+impl Default for ParametrosRetorno {
+    fn default() -> Self {
+        Self {
+            layout: "retorno-multipag".to_string(),
+            detalhado: false,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -208,10 +209,11 @@ async fn retorno(
     Query(parametros): Query<ParametrosRetorno>,
     axum::Json(pedido): axum::Json<PedidoRetorno>,
 ) -> Result<Response, Erro> {
-    let layout = estado
-        .catalogo
-        .layout(&parametros.layout)
-        .ok_or_else(|| Erro::layout_desconhecido(&parametros.layout, &estado))?;
+    let layout = estado.layout(&parametros.layout)?;
+
+    if arquivo::codificar(&pedido.remessa).is_none() {
+        return Err(Erro::fora_do_latin1());
+    }
 
     let linhas = separar_linhas(&pedido.remessa);
     let geracao = cnab_retorno::gerar(layout, &linhas, &pedido.cenario).map_err(Erro::geracao)?;
@@ -226,12 +228,16 @@ async fn retorno(
         .into_response());
     }
 
+    // A remessa já passou pela conferência acima, e o gerador só acrescenta
+    // códigos ASCII: chegar aqui fora do latin-1 seria defeito do gerador, e
+    // ainda assim sai como erro, não como arquivo com colunas deslocadas.
+    let bytes = arquivo::codificar(&geracao.conteudo).ok_or_else(Erro::fora_do_latin1)?;
     Ok((
         [(
             axum::http::header::CONTENT_TYPE,
             "text/plain; charset=iso-8859-1",
         )],
-        geracao.conteudo,
+        bytes,
     )
         .into_response())
 }
@@ -248,55 +254,69 @@ pub struct Erro {
 }
 
 impl Erro {
-    fn layout_desconhecido(pedido: &str, estado: &Estado) -> Self {
+    /// Todo erro de uso é 400; o que muda é o código e o que fazer a seguir.
+    fn novo(erro: &str, detalhe: impl Into<String>) -> Self {
         Self {
             status: StatusCode::BAD_REQUEST,
-            erro: "layout_desconhecido".into(),
-            detalhe: format!(
+            erro: erro.into(),
+            detalhe: detalhe.into(),
+            layouts_disponiveis: None,
+        }
+    }
+
+    fn com_layouts(mut self, layouts: Vec<String>) -> Self {
+        self.layouts_disponiveis = Some(layouts);
+        self
+    }
+
+    fn layout_desconhecido(pedido: &str, estado: &Estado) -> Self {
+        Self::novo(
+            "layout_desconhecido",
+            format!(
                 "Não existe layout '{pedido}' no catálogo. O layout não é adivinhado: \
                  vários produtos usam registro de 240 posições, e validar contra o spec \
                  errado produz um relatório que não significa nada."
             ),
-            layouts_disponiveis: Some(
-                estado
-                    .catalogo
-                    .indice
-                    .layouts
-                    .iter()
-                    .map(|l| l.layout.clone())
-                    .collect(),
-            ),
-        }
+        )
+        .com_layouts(
+            estado
+                .catalogo
+                .indice
+                .layouts
+                .iter()
+                .map(|l| l.layout.clone())
+                .collect(),
+        )
     }
 
     fn nao_valida_remessa(pedido: &str) -> Self {
-        Self {
-            status: StatusCode::BAD_REQUEST,
-            erro: "layout_nao_valida_remessa".into(),
-            detalhe: format!(
+        Self::novo(
+            "layout_nao_valida_remessa",
+            format!(
                 "O layout '{pedido}' é catálogo de retorno: ele decodifica códigos de \
                  ocorrência, não carrega regra de validação. Não há o que validar aqui."
             ),
-            layouts_disponiveis: None,
-        }
+        )
     }
 
     fn geracao(erro: ErroDeGeracao) -> Self {
-        Self {
-            status: StatusCode::BAD_REQUEST,
-            erro: "cenario_invalido".into(),
-            detalhe: erro.to_string(),
-            layouts_disponiveis: None,
-        }
+        Self::novo("cenario_invalido", erro.to_string())
+    }
+
+    fn fora_do_latin1() -> Self {
+        Self::novo(
+            "remessa_fora_do_latin1",
+            "A remessa tem caractere fora do ISO-8859-1. CNAB é posicional em \
+             bytes latin-1, e um caractere sem byte que o represente não tem como \
+             ocupar a sua coluna no arquivo de retorno.",
+        )
     }
 
     fn corpo_vazio() -> Self {
-        Self {
-            status: StatusCode::BAD_REQUEST,
-            erro: "corpo_vazio".into(),
-            detalhe: "Envie o conteúdo do arquivo CNAB no corpo da requisição.".into(),
-            layouts_disponiveis: None,
-        }
+        Self::novo(
+            "corpo_vazio",
+            "Envie o conteúdo do arquivo CNAB no corpo da requisição.",
+        )
     }
 }
 

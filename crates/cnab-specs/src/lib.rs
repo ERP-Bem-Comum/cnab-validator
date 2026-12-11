@@ -12,7 +12,9 @@
 //!   não acompanhar é um gate que aprova o que o banco reprova.
 //! - **Nada de variante "desconhecida".** Arquétipo que este crate não conhece
 //!   faz a carga falhar. É a mesma regra que o runner segue do outro lado: nada
-//!   é aprovado por omissão.
+//!   é aprovado por omissão. O mesmo vale para o operador de comparação, que é
+//!   um [`Operador`] fechado: um texto que o enum não reconhece falha na carga,
+//!   em vez de virar uma regra que o motor só descobriria não avaliável depois.
 //!
 //! Os nomes seguem o JSON, que é em português — traduzir aqui criaria um segundo
 //! vocabulário para as mesmas coisas.
@@ -22,6 +24,7 @@ use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
@@ -63,6 +66,88 @@ pub enum SentidoDominio {
     Proibidos,
 }
 
+/// Operador de comparação do fonte, como o spec o escreve.
+///
+/// É texto no JSON (`"=="`, `"<="`...) e enum aqui: um operador que o motor não
+/// conhece falha na carga, como campo desconhecido, em vez de virar regra que só
+/// se descobre não avaliável na hora de rodar. `!(a == b)` já chega resolvido
+/// como `!=`, e `!==` colapsa em `!=` no spec — as variantes estritas existem
+/// porque as guardas, que o spec preserva como texto, também as usam.
+///
+/// Sem `#[serde(rename)]` por variante: o texto vem de [`FromStr`] e [`fmt::Display`],
+/// e a (de)serialização passa por eles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub enum Operador {
+    Igual,
+    Diferente,
+    EstritoIgual,
+    EstritoDiferente,
+    Menor,
+    MenorIgual,
+    Maior,
+    MaiorIgual,
+}
+
+impl Operador {
+    /// O texto que o JavaScript usa.
+    pub fn como_texto(self) -> &'static str {
+        match self {
+            Operador::Igual => "==",
+            Operador::Diferente => "!=",
+            Operador::EstritoIgual => "===",
+            Operador::EstritoDiferente => "!==",
+            Operador::Menor => "<",
+            Operador::MenorIgual => "<=",
+            Operador::Maior => ">",
+            Operador::MaiorIgual => ">=",
+        }
+    }
+}
+
+impl fmt::Display for Operador {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.como_texto())
+    }
+}
+
+/// Texto que não é nenhum dos operadores conhecidos.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("operador desconhecido: '{0}'")]
+pub struct OperadorDesconhecido(pub String);
+
+impl FromStr for Operador {
+    type Err = OperadorDesconhecido;
+
+    fn from_str(texto: &str) -> Result<Self, Self::Err> {
+        Ok(match texto {
+            "==" => Operador::Igual,
+            "!=" => Operador::Diferente,
+            "===" => Operador::EstritoIgual,
+            "!==" => Operador::EstritoDiferente,
+            "<" => Operador::Menor,
+            "<=" => Operador::MenorIgual,
+            ">" => Operador::Maior,
+            ">=" => Operador::MaiorIgual,
+            outro => return Err(OperadorDesconhecido(outro.to_string())),
+        })
+    }
+}
+
+impl TryFrom<String> for Operador {
+    type Error = OperadorDesconhecido;
+
+    fn try_from(texto: String) -> Result<Self, Self::Error> {
+        texto.parse()
+    }
+}
+
+impl From<Operador> for String {
+    fn from(operador: Operador) -> Self {
+        operador.como_texto().to_string()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Posicao {
@@ -73,6 +158,11 @@ pub struct Posicao {
 }
 
 impl Posicao {
+    /// Quantos caracteres a faixa cobre.
+    pub fn largura(&self) -> usize {
+        self.fim0 - self.inicio0
+    }
+
     /// A faixa como o validador a reporta: 1-based inclusiva.
     pub fn colunas(&self) -> Colunas {
         [self.inicio0 as u32 + 1, self.fim0 as u32]
@@ -84,7 +174,7 @@ impl Posicao {
 #[serde(deny_unknown_fields)]
 pub struct Residuo {
     pub padrao: String,
-    pub operador: String,
+    pub operador: Operador,
     pub valor: i64,
 }
 
@@ -102,6 +192,15 @@ pub struct Parcela {
     pub transformacao: Option<String>,
 }
 
+impl Parcela {
+    pub fn posicao(&self) -> Posicao {
+        Posicao {
+            inicio0: self.inicio0,
+            fim0: self.fim0,
+        }
+    }
+}
+
 /// Dígito esperado por faixa de resto, na ordem em que o fonte decide.
 ///
 /// A ordem é significativa: uma entrada sem `operador` é o valor padrão, que as
@@ -109,7 +208,7 @@ pub struct Parcela {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FaixaDeResto {
-    pub operador: Option<String>,
+    pub operador: Option<Operador>,
     pub resto: Option<i64>,
     /// Literal, quando o fonte atribui um literal.
     pub valor: Option<String>,
@@ -121,7 +220,7 @@ pub struct FaixaDeResto {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Limite {
-    pub operador: String,
+    pub operador: Operador,
     pub valor: String,
 }
 
@@ -134,7 +233,7 @@ pub enum Condicao {
         alvo: String,
         posicao: Posicao,
         /// Já resolvido: `!(a == b)` chega como `!=`.
-        operador: String,
+        operador: Operador,
         valor: String,
         comparacao: ModoComparacao,
     },
@@ -185,7 +284,7 @@ pub enum Condicao {
     CoerenciaRegistro {
         alvo: String,
         posicao: Posicao,
-        operador: String,
+        operador: Operador,
         outro: String,
         posicao_outro: Posicao,
         /// Deslocamento constante que o fonte soma a um dos lados antes de
@@ -213,7 +312,7 @@ pub enum Condicao {
     NumeroDaLinha {
         alvo: String,
         posicao: Posicao,
-        operador: String,
+        operador: Operador,
         /// Expressão de fluxo a que o lado direito se resolve: `i`, `j`, `i + 1`.
         fluxo: String,
         /// Nome que a condição escreve, quando o fonte passa por uma variável
@@ -222,7 +321,7 @@ pub enum Condicao {
     },
     TamanhoLinha {
         alvo: String,
-        operador: String,
+        operador: Operador,
         tamanho: usize,
     },
     /// `||` do fonte: erro quando qualquer parte vale.
@@ -254,6 +353,25 @@ impl Condicao {
             | Condicao::Disjuncao { alvo, .. }
             | Condicao::Conjuncao { alvo, .. }
             | Condicao::Custom { alvo } => alvo,
+        }
+    }
+
+    /// O cálculo do dígito, quando a condição é `digito_verificador`.
+    pub fn calculo(&self) -> Option<Calculo<'_>> {
+        match self {
+            Condicao::DigitoVerificador {
+                base,
+                modulo,
+                dobra,
+                resultado,
+                ..
+            } => Some(Calculo {
+                base,
+                modulo: *modulo,
+                dobra: *dobra,
+                resultado,
+            }),
+            _ => None,
         }
     }
 
@@ -326,28 +444,47 @@ impl VariavelDaGuarda {
         }
     }
 
-    pub fn base(&self) -> &[Parcela] {
+    /// O cálculo que a variável carrega. `resultado` fica vazio no resto, que
+    /// não vira dígito. `dobra` vale para as duas variantes: `dv10` é um dígito,
+    /// e o somatório dele reduz cada parcela.
+    pub fn calculo(&self) -> Calculo<'_> {
         match self {
-            VariavelDaGuarda::DigitoVerificador { base, .. }
-            | VariavelDaGuarda::Resto { base, .. } => base,
+            VariavelDaGuarda::DigitoVerificador {
+                base,
+                modulo,
+                dobra,
+                resultado,
+                ..
+            } => Calculo {
+                base,
+                modulo: *modulo,
+                dobra: *dobra,
+                resultado,
+            },
+            VariavelDaGuarda::Resto {
+                base,
+                modulo,
+                dobra,
+                ..
+            } => Calculo {
+                base,
+                modulo: *modulo,
+                dobra: *dobra,
+                resultado: &[],
+            },
         }
     }
+}
 
-    pub fn modulo(&self) -> i64 {
-        match self {
-            VariavelDaGuarda::DigitoVerificador { modulo, .. }
-            | VariavelDaGuarda::Resto { modulo, .. } => *modulo,
-        }
-    }
-
-    /// Redução por parcela, quando o cálculo a tem. Vale para as duas variantes:
-    /// `dv10` é um dígito, e o somatório dele reduz cada parcela.
-    pub fn dobra(&self) -> Option<Dobra> {
-        match self {
-            VariavelDaGuarda::DigitoVerificador { dobra, .. }
-            | VariavelDaGuarda::Resto { dobra, .. } => *dobra,
-        }
-    }
+/// Visão emprestada do cálculo de dígito: soma ponderada, módulo, redução por
+/// parcela e dígito esperado por faixa de resto. É o que a condição
+/// `digito_verificador` e as variáveis de guarda têm em comum.
+#[derive(Debug, Clone, Copy)]
+pub struct Calculo<'a> {
+    pub base: &'a [Parcela],
+    pub modulo: i64,
+    pub dobra: Option<Dobra>,
+    pub resultado: &'a [FaixaDeResto],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -406,6 +543,15 @@ pub struct Slot {
     pub inicio0: usize,
     pub fim0: usize,
     pub colunas: Colunas,
+}
+
+impl Slot {
+    pub fn posicao(&self) -> Posicao {
+        Posicao {
+            inicio0: self.inicio0,
+            fim0: self.fim0,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -550,53 +696,26 @@ fn ler_json<T: serde::de::DeserializeOwned>(caminho: &Path) -> Result<T, ErroDeC
     })
 }
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum ErroDeCarga {
+    #[error("não foi possível ler {}: {erro}", .caminho.display())]
     Leitura {
         caminho: PathBuf,
+        #[source]
         erro: io::Error,
     },
     /// O JSON não casa com o contrato. Campo desconhecido cai aqui de propósito:
     /// é o sinal de que o extrator publicou algo que este crate ainda não lê.
+    #[error("{} não casa com o contrato: {erro}", .caminho.display())]
     Formato {
         caminho: PathBuf,
+        #[source]
         erro: serde_json::Error,
     },
+    #[error("{} declara o layout {encontrado}, mas o índice o aponta como {esperado}", .caminho.display())]
     IndiceIncoerente {
         caminho: PathBuf,
         esperado: String,
         encontrado: String,
     },
-}
-
-impl fmt::Display for ErroDeCarga {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            ErroDeCarga::Leitura { caminho, erro } => {
-                write!(f, "não foi possível ler {}: {erro}", caminho.display())
-            }
-            ErroDeCarga::Formato { caminho, erro } => {
-                write!(f, "{} não casa com o contrato: {erro}", caminho.display())
-            }
-            ErroDeCarga::IndiceIncoerente {
-                caminho,
-                esperado,
-                encontrado,
-            } => write!(
-                f,
-                "{} declara o layout {encontrado}, mas o índice o aponta como {esperado}",
-                caminho.display()
-            ),
-        }
-    }
-}
-
-impl std::error::Error for ErroDeCarga {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            ErroDeCarga::Leitura { erro, .. } => Some(erro),
-            ErroDeCarga::Formato { erro, .. } => Some(erro),
-            ErroDeCarga::IndiceIncoerente { .. } => None,
-        }
-    }
 }
