@@ -190,43 +190,27 @@ pub fn gerar(
 
     let campo = campo_de_ocorrencias(layout_retorno).ok_or(ErroDeGeracao::SemCampoDeOcorrencias)?;
 
-    for (linha, codigos) in &cenario.por_linha {
-        if *linha == 0 || *linha > linhas.len() {
-            return Err(ErroDeGeracao::LinhaInexistente {
-                linha: *linha,
-                total: linhas.len(),
-            });
-        }
-        conferir(codigos, campo)?;
-    }
-    conferir(&cenario.padrao, campo)?;
-    conferir(&cenario.envelope, campo)?;
+    validar_cenario(cenario, campo, linhas.len())?;
 
     let mut saida = Vec::with_capacity(linhas.len());
     let mut escritas = Vec::new();
 
     for (indice, linha) in linhas.iter().enumerate() {
         let numero = indice + 1;
-        let registro = tipo_de_registro(linha);
+        let tipo = TipoRegistro::da_linha(linha);
+        let registro = tipo.nome();
 
         // O campo só é escrito onde o validador o lê. Fora daí, escrever seria
         // inventar conteúdo numa faixa que o banco não decodifica ali.
-        let lido_aqui = campo
-            .registros_lidos
-            .iter()
-            .any(|r| r == registro || (r == "detalhe" && registro == "detalhe"));
+        let lido_aqui = campo.registros_lidos.iter().any(|r| r == registro);
 
-        let codigos = match cenario.por_linha.get(&numero) {
-            Some(c) => c.clone(),
-            None if registro == "detalhe" => cenario.padrao.clone(),
-            None => cenario.envelope.clone(),
-        };
+        let codigos = codigos_da_linha(cenario, numero, tipo);
 
         let mut atual = linha.clone();
 
         // O header de arquivo deixa de se declarar remessa. Sem isto o próprio
         // validador do banco lê o arquivo como remessa devolvida por engano.
-        if registro == "header-arquivo" && !cenario.codigo_retorno.is_empty() {
+        if tipo == TipoRegistro::HeaderArquivo && !cenario.codigo_retorno.is_empty() {
             atual = marcar_como_retorno(&atual, &cenario.codigo_retorno);
         }
 
@@ -235,11 +219,11 @@ pub fn gerar(
             continue;
         }
 
-        saida.push(escrever(&atual, campo, &codigos));
+        saida.push(escrever(&atual, campo, codigos));
         escritas.push(Escrita {
             linha: numero,
             registro: registro.to_string(),
-            ocorrencias: codigos,
+            ocorrencias: codigos.to_vec(),
         });
     }
 
@@ -249,6 +233,35 @@ pub fn gerar(
     conteudo.push_str("\r\n");
 
     Ok(Geracao { conteudo, escritas })
+}
+
+/// Confere o cenário inteiro contra o catálogo antes de escrever qualquer linha.
+fn validar_cenario(
+    cenario: &Cenario,
+    campo: &CampoDominio,
+    total_linhas: usize,
+) -> Result<(), ErroDeGeracao> {
+    for (linha, codigos) in &cenario.por_linha {
+        if *linha == 0 || *linha > total_linhas {
+            return Err(ErroDeGeracao::LinhaInexistente {
+                linha: *linha,
+                total: total_linhas,
+            });
+        }
+        conferir(codigos, campo)?;
+    }
+    conferir(&cenario.padrao, campo)?;
+    conferir(&cenario.envelope, campo)
+}
+
+/// As ocorrências que o cenário pede para a linha: o override dela, ou o padrão
+/// do detalhe, ou o do envelope.
+fn codigos_da_linha(cenario: &Cenario, numero: usize, tipo: TipoRegistro) -> &[String] {
+    match cenario.por_linha.get(&numero) {
+        Some(codigos) => codigos,
+        None if tipo == TipoRegistro::Detalhe => &cenario.padrao,
+        None => &cenario.envelope,
+    }
 }
 
 /// O campo de ocorrências do catálogo, que é de onde sai tudo que este crate sabe.
@@ -263,8 +276,8 @@ fn conferir(codigos: &[String], campo: &CampoDominio) -> Result<(), ErroDeGeraca
             cabem: campo.slots.len(),
         });
     }
-    for (posicao, codigo) in codigos.iter().enumerate() {
-        let largura = campo.slots[posicao].fim0 - campo.slots[posicao].inicio0;
+    for (codigo, slot) in codigos.iter().zip(&campo.slots) {
+        let largura = slot.posicao().largura();
         if codigo.chars().count() != largura {
             return Err(ErroDeGeracao::LarguraInvalida {
                 codigo: codigo.clone(),
@@ -278,7 +291,7 @@ fn conferir(codigos: &[String], campo: &CampoDominio) -> Result<(), ErroDeGeraca
         };
         // Existir no catálogo não basta: o fonte não decodifica todos os códigos
         // em todas as cinco fatias.
-        let fatia = campo.slots[posicao].ordem;
+        let fatia = slot.ordem;
         if !entrada.slots.contains(&fatia) {
             return Err(ErroDeGeracao::CodigoForaDaFatia {
                 codigo: codigo.clone(),
@@ -296,45 +309,77 @@ fn conferir(codigos: &[String], campo: &CampoDominio) -> Result<(), ErroDeGeraca
 /// banco decodifica ("Débito Efetivado"), e preencher com ele diria algo que o
 /// cenário não pediu.
 fn escrever(linha: &str, campo: &CampoDominio, codigos: &[String]) -> String {
-    let mut chars: Vec<char> = linha.chars().collect();
-    let fim = campo.slots.iter().map(|s| s.fim0).max().unwrap_or(0);
-    if chars.len() < fim {
-        chars.resize(fim, ' ');
-    }
-
+    let mut atual = linha.to_string();
     for (posicao, slot) in campo.slots.iter().enumerate() {
-        let valor: Vec<char> = match codigos.get(posicao) {
-            Some(codigo) => codigo.chars().collect(),
-            None => vec![' '; slot.fim0 - slot.inicio0],
+        let valor = match codigos.get(posicao) {
+            Some(codigo) => codigo.clone(),
+            None => " ".repeat(slot.posicao().largura()),
         };
-        for (deslocamento, c) in valor.into_iter().enumerate() {
-            chars[slot.inicio0 + deslocamento] = c;
-        }
+        atual = sobrescrever(&atual, slot.inicio0, &valor, Some(' '));
     }
-
-    chars.into_iter().collect()
+    atual
 }
 
 fn marcar_como_retorno(linha: &str, codigo: &str) -> String {
-    let mut chars: Vec<char> = linha.chars().collect();
-    if chars.len() <= CODIGO_REMESSA_RETORNO {
-        return linha.to_string();
+    match codigo.chars().next() {
+        // Linha curta fica intacta: não há coluna 143 para virar.
+        Some(c) => sobrescrever(linha, CODIGO_REMESSA_RETORNO, &c.to_string(), None),
+        None => linha.to_string(),
     }
-    if let Some(c) = codigo.chars().next() {
-        chars[CODIGO_REMESSA_RETORNO] = c;
+}
+
+/// Troca o trecho que começa em `inicio` por `texto`, em caracteres.
+///
+/// Com `preencher`, a linha curta é estendida com esse caractere até caber; sem
+/// ele, linha curta demais fica como veio.
+fn sobrescrever(linha: &str, inicio: usize, texto: &str, preencher: Option<char>) -> String {
+    let mut chars: Vec<char> = linha.chars().collect();
+    let fim = inicio + texto.chars().count();
+    if chars.len() < fim {
+        match preencher {
+            Some(c) => chars.resize(fim, c),
+            None => return linha.to_string(),
+        }
+    }
+    for (deslocamento, c) in texto.chars().enumerate() {
+        chars[inicio + deslocamento] = c;
     }
     chars.into_iter().collect()
 }
 
 /// Tipo de registro pela posição 008 do CNAB 240, que é a mesma taxonomia que o
 /// spec usa em `registros_lidos`.
-fn tipo_de_registro(linha: &str) -> &'static str {
-    match linha.chars().nth(7) {
-        Some('0') => "header-arquivo",
-        Some('1') => "header-lote",
-        Some('3') => "detalhe",
-        Some('5') => "trailer-lote",
-        Some('9') => "trailer-arquivo",
-        _ => "nao-classificado",
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TipoRegistro {
+    HeaderArquivo,
+    HeaderLote,
+    Detalhe,
+    TrailerLote,
+    TrailerArquivo,
+    NaoClassificado,
+}
+
+impl TipoRegistro {
+    fn da_linha(linha: &str) -> Self {
+        match linha.chars().nth(7) {
+            Some('0') => Self::HeaderArquivo,
+            Some('1') => Self::HeaderLote,
+            Some('3') => Self::Detalhe,
+            Some('5') => Self::TrailerLote,
+            Some('9') => Self::TrailerArquivo,
+            _ => Self::NaoClassificado,
+        }
+    }
+
+    /// O nome que o spec usa em `registros_lidos`.
+    fn nome(self) -> &'static str {
+        match self {
+            Self::HeaderArquivo => "header-arquivo",
+            Self::HeaderLote => "header-lote",
+            Self::Detalhe => "detalhe",
+            Self::TrailerLote => "trailer-lote",
+            Self::TrailerArquivo => "trailer-arquivo",
+            Self::NaoClassificado => "nao-classificado",
+        }
     }
 }

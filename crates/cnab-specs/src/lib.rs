@@ -73,6 +73,11 @@ pub struct Posicao {
 }
 
 impl Posicao {
+    /// Quantos caracteres a faixa cobre.
+    pub fn largura(&self) -> usize {
+        self.fim0 - self.inicio0
+    }
+
     /// A faixa como o validador a reporta: 1-based inclusiva.
     pub fn colunas(&self) -> Colunas {
         [self.inicio0 as u32 + 1, self.fim0 as u32]
@@ -100,6 +105,15 @@ pub struct Parcela {
     /// Presente significa que o cálculo **não** é reproduzível: a função vive no
     /// fonte, não no spec.
     pub transformacao: Option<String>,
+}
+
+impl Parcela {
+    pub fn posicao(&self) -> Posicao {
+        Posicao {
+            inicio0: self.inicio0,
+            fim0: self.fim0,
+        }
+    }
 }
 
 /// Dígito esperado por faixa de resto, na ordem em que o fonte decide.
@@ -406,6 +420,15 @@ pub struct Slot {
     pub inicio0: usize,
     pub fim0: usize,
     pub colunas: Colunas,
+}
+
+impl Slot {
+    pub fn posicao(&self) -> Posicao {
+        Posicao {
+            inicio0: self.inicio0,
+            fim0: self.fim0,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

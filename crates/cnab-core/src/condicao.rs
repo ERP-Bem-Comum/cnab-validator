@@ -203,14 +203,7 @@ pub fn calcular_resto(
 
     let mut soma = 0.0;
     for parcela in base {
-        let campo = ler_faixa(
-            &parcela.alvo,
-            &Posicao {
-                inicio0: parcela.inicio0,
-                fim0: parcela.fim0,
-            },
-            ctx,
-        )?;
+        let campo = ler_faixa(&parcela.alvo, &parcela.posicao(), ctx)?;
         let produto = Valor::texto(campo).como_numero() * parcela.peso as f64;
         // O fonte reduz parcela a parcela, antes de somar: reduzir o total daria
         // outro número.
