@@ -375,7 +375,7 @@ fn indice_de(expressao: &str, ctx: &Contexto) -> Option<i64> {
 
     if let Some((nome, resto)) = expressao.split_once(['+', '-']) {
         let operador = expressao.as_bytes()[nome.len()];
-        let base = variavel_de_indice(nome.trim(), ctx)?;
+        let base = ctx.fluxo(nome.trim())?;
         let passo: i64 = resto.trim().parse().ok()?;
         return Some(if operador == b'+' {
             base + passo
@@ -384,19 +384,7 @@ fn indice_de(expressao: &str, ctx: &Contexto) -> Option<i64> {
         });
     }
 
-    variavel_de_indice(expressao, ctx)
-}
-
-fn variavel_de_indice(nome: &str, ctx: &Contexto) -> Option<i64> {
-    match nome {
-        "i" => Some(ctx.i as i64),
-        // `j = i + 1` no fonte.
-        "j" => Some(ctx.i as i64 + 1),
-        outro => match ctx.variaveis.get(outro) {
-            Some(Valor::Numero(n)) => Some(*n as i64),
-            _ => None,
-        },
-    }
+    ctx.fluxo(expressao)
 }
 
 #[cfg(test)]
@@ -483,6 +471,35 @@ mod testes {
             avaliar_condicao(&condicao, &Contexto::novo(&arquivo, 4)),
             Some(true)
         );
+    }
+
+    #[test]
+    fn resolve_o_indice_pela_convencao_do_laco() {
+        let arquivo: Vec<String> = Vec::new();
+        let mut ctx = Contexto::novo(&arquivo, 4);
+        ctx.variaveis.insert("n".into(), Valor::Numero(7.0));
+        ctx.variaveis.insert("t".into(), Valor::texto("7"));
+        let casos = [
+            ("res[0]", Some(0)),
+            ("res[i]", Some(4)),
+            ("res[j]", Some(5)),
+            ("res[i + 2]", Some(6)),
+            ("res[i+2]", Some(6)),
+            ("res[j - 1]", Some(4)),
+            ("res[ i ]", Some(4)),
+            ("res[n]", Some(7)),
+            ("res[-1]", Some(-1)),
+            ("res[x]", None),
+            ("res[t]", None),
+            ("res[i + x]", None),
+            ("res[i + 1 + 1]", None),
+            ("res[]", None),
+            ("i", None),
+            ("res[i", None),
+        ];
+        for (alvo, esperado) in casos {
+            assert_eq!(resolver_indice(alvo, &ctx), esperado, "{alvo}");
+        }
     }
 
     #[test]

@@ -42,6 +42,21 @@ impl<'a> Contexto<'a> {
         }
     }
 
+    /// A convenção do laço do fonte, num lugar só: `i` é a linha corrente, `j`
+    /// vale `i + 1` (a seguinte, ou o número 1-based da corrente), e o resto são
+    /// as variáveis numéricas já resolvidas. Quem lê `res[...]` e quem avalia a
+    /// guarda passam por aqui, para as duas não poderem divergir.
+    pub fn fluxo(&self, nome: &str) -> Option<i64> {
+        match nome {
+            "i" => Some(self.i as i64),
+            "j" => Some(self.i as i64 + 1),
+            outro => match self.variaveis.get(outro) {
+                Some(Valor::Numero(n)) => Some(*n as i64),
+                _ => None,
+            },
+        }
+    }
+
     /// `res[k]` fora dos limites é texto vazio, não erro — o fonte não checa nada.
     pub fn linha(&self, indice: i64) -> &str {
         if indice < 0 {
@@ -314,12 +329,11 @@ impl Parser<'_, '_> {
             return Ok(Valor::Booleano(valor.como_numero().is_nan()));
         }
 
-        if nome == "i" {
-            return Ok(Valor::Numero(self.ctx.i as f64));
-        }
-        // `j = i + 1` no fonte: é sempre a linha seguinte à corrente.
-        if nome == "j" {
-            return Ok(Valor::Numero(self.ctx.i as f64 + 1.0));
+        // `i` e `j` (que vale `i + 1` no fonte) vêm da convenção única do laço.
+        if matches!(nome, "i" | "j") {
+            if let Some(indice) = self.ctx.fluxo(nome) {
+                return Ok(Valor::Numero(indice as f64));
+            }
         }
 
         if let Some(booleano) = contexto_de_linha(nome, self.ctx.linha(self.ctx.i as i64)) {

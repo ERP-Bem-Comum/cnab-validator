@@ -172,8 +172,8 @@ fn indice_fixo(alvo: &str) -> Option<usize> {
 /// A linha que a mensagem reporta é a do alvo, que nem sempre é a linha corrente.
 fn linha_relatada(regra: &Regra, i: usize) -> usize {
     let alvo = alvo_da_regra(regra);
-    let vazio: Vec<String> = Vec::new();
-    let ctx = Contexto::novo(&vazio, i);
+    // Só o índice da linha importa para resolver o alvo; o conteúdo não é lido.
+    let ctx = Contexto::novo(&[], i);
     match resolver_indice(alvo, &ctx) {
         Some(indice) if indice >= 0 => indice as usize + 1,
         _ => i + 1,
