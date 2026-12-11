@@ -16,7 +16,7 @@ use serde::Serialize;
 /// O preço é um acento sair trocado no eco da mensagem quando o arquivo for
 /// realmente UTF-8. É o lado certo de errar: a coluna continua certa.
 pub fn decodificar(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| *b as char).collect()
+    bytes.iter().map(|b| char::from(*b)).collect()
 }
 
 /// O caminho de volta de [`decodificar`]: texto → bytes **ISO-8859-1**.
@@ -80,25 +80,10 @@ pub fn conferir_delimitador(texto: &str) -> Conformidade {
 }
 
 fn detectar(texto: &str) -> Delimitador {
-    let bytes = texto.as_bytes();
-    let mut crlf = 0usize;
-    let mut lf = 0usize;
-    let mut cr = 0usize;
-
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\r' if bytes.get(i + 1) == Some(&b'\n') => {
-                crlf += 1;
-                i += 2;
-                continue;
-            }
-            b'\r' => cr += 1,
-            b'\n' => lf += 1,
-            _ => {}
-        }
-        i += 1;
-    }
+    // `\r\n` conta uma vez como CRLF e não como um CR mais um LF avulsos.
+    let crlf = texto.matches("\r\n").count();
+    let lf = texto.matches('\n').count() - crlf;
+    let cr = texto.matches('\r').count() - crlf;
 
     match (crlf, lf, cr) {
         (0, 0, 0) => Delimitador::Ausente,
