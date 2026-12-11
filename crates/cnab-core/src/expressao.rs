@@ -9,22 +9,14 @@
 //! verifica; divergir aqui é divergir do validador oficial.
 
 use std::collections::HashMap;
-use std::fmt;
 
 use cnab_specs::Operador;
 
 use crate::valor::{Valor, comparar, numero_js};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
 pub struct ExpressaoNaoSuportada(pub String);
-
-impl fmt::Display for ExpressaoNaoSuportada {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0)
-    }
-}
-
-impl std::error::Error for ExpressaoNaoSuportada {}
 
 pub struct Contexto<'a> {
     /// Linhas do arquivo, sem quebra de linha.

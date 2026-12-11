@@ -107,13 +107,18 @@ pub struct Escrita {
     pub ocorrencias: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ErroDeGeracao {
     /// O layout de retorno não traz o campo de ocorrências.
+    #[error("o layout de retorno não traz o campo de ocorrências; sem ele não há onde escrever")]
     SemCampoDeOcorrencias,
     /// Código que o validador do banco não decodifica. Escrever um deles
     /// produziria um arquivo que *parece* certo e que o banco lê como
     /// desconhecido — exatamente o que o catálogo existe para evitar.
+    #[error(
+        "o código '{codigo}' não é decodificado pelo validador do banco: \
+         ele o leria como desconhecido"
+    )]
     CodigoForaDoCatalogo { codigo: String },
     /// Código que existe no catálogo mas **não naquela fatia**.
     ///
@@ -121,59 +126,28 @@ pub enum ErroDeGeracao {
     /// Efetivado", o código mais provável num cenário de sucesso — só é
     /// reconhecido na primeira. Escrito na terceira, o banco o leria como
     /// desconhecido, e o arquivo passaria por qualquer inspeção visual.
+    #[error(
+        "o código '{codigo}' não é decodificado na fatia {fatia}; o fonte o \
+         reconhece em {reconhecido_em:?}"
+    )]
     CodigoForaDaFatia {
         codigo: String,
         fatia: u32,
         reconhecido_em: Vec<u32>,
     },
     /// Mais códigos do que o campo comporta.
+    #[error("o campo comporta {cabem} ocorrências e foram pedidas {pedidas}")]
     OcorrenciasDemais { pedidas: usize, cabem: usize },
     /// Código com largura diferente da fatia que o receberia.
+    #[error("o código '{codigo}' não tem os {esperada} dígitos da fatia")]
     LarguraInvalida { codigo: String, esperada: usize },
     /// Linha citada no cenário que não existe no arquivo.
+    #[error("o cenário cita a linha {linha}, e o arquivo tem {total}")]
     LinhaInexistente { linha: usize, total: usize },
     /// Remessa sem nenhuma linha.
+    #[error("a remessa não tem nenhuma linha")]
     RemessaVazia,
 }
-
-impl std::fmt::Display for ErroDeGeracao {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::SemCampoDeOcorrencias => write!(
-                f,
-                "o layout de retorno não traz o campo de ocorrências; sem ele não há onde escrever"
-            ),
-            Self::CodigoForaDoCatalogo { codigo } => write!(
-                f,
-                "o código '{codigo}' não é decodificado pelo validador do banco: \
-                 ele o leria como desconhecido"
-            ),
-            Self::CodigoForaDaFatia {
-                codigo,
-                fatia,
-                reconhecido_em,
-            } => write!(
-                f,
-                "o código '{codigo}' não é decodificado na fatia {fatia}; o fonte o \
-                 reconhece em {reconhecido_em:?}"
-            ),
-            Self::OcorrenciasDemais { pedidas, cabem } => write!(
-                f,
-                "o campo comporta {cabem} ocorrências e foram pedidas {pedidas}"
-            ),
-            Self::LarguraInvalida { codigo, esperada } => write!(
-                f,
-                "o código '{codigo}' não tem os {esperada} dígitos da fatia"
-            ),
-            Self::LinhaInexistente { linha, total } => {
-                write!(f, "o cenário cita a linha {linha}, e o arquivo tem {total}")
-            }
-            Self::RemessaVazia => write!(f, "a remessa não tem nenhuma linha"),
-        }
-    }
-}
-
-impl std::error::Error for ErroDeGeracao {}
 
 /// Gera o retorno de uma remessa.
 ///

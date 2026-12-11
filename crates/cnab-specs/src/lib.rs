@@ -112,16 +112,9 @@ impl fmt::Display for Operador {
 }
 
 /// Texto que não é nenhum dos operadores conhecidos.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("operador desconhecido: '{0}'")]
 pub struct OperadorDesconhecido(pub String);
-
-impl fmt::Display for OperadorDesconhecido {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "operador desconhecido: '{}'", self.0)
-    }
-}
-
-impl std::error::Error for OperadorDesconhecido {}
 
 impl FromStr for Operador {
     type Err = OperadorDesconhecido;
@@ -703,53 +696,26 @@ fn ler_json<T: serde::de::DeserializeOwned>(caminho: &Path) -> Result<T, ErroDeC
     })
 }
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum ErroDeCarga {
+    #[error("não foi possível ler {}: {erro}", .caminho.display())]
     Leitura {
         caminho: PathBuf,
+        #[source]
         erro: io::Error,
     },
     /// O JSON não casa com o contrato. Campo desconhecido cai aqui de propósito:
     /// é o sinal de que o extrator publicou algo que este crate ainda não lê.
+    #[error("{} não casa com o contrato: {erro}", .caminho.display())]
     Formato {
         caminho: PathBuf,
+        #[source]
         erro: serde_json::Error,
     },
+    #[error("{} declara o layout {encontrado}, mas o índice o aponta como {esperado}", .caminho.display())]
     IndiceIncoerente {
         caminho: PathBuf,
         esperado: String,
         encontrado: String,
     },
-}
-
-impl fmt::Display for ErroDeCarga {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            ErroDeCarga::Leitura { caminho, erro } => {
-                write!(f, "não foi possível ler {}: {erro}", caminho.display())
-            }
-            ErroDeCarga::Formato { caminho, erro } => {
-                write!(f, "{} não casa com o contrato: {erro}", caminho.display())
-            }
-            ErroDeCarga::IndiceIncoerente {
-                caminho,
-                esperado,
-                encontrado,
-            } => write!(
-                f,
-                "{} declara o layout {encontrado}, mas o índice o aponta como {esperado}",
-                caminho.display()
-            ),
-        }
-    }
-}
-
-impl std::error::Error for ErroDeCarga {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            ErroDeCarga::Leitura { erro, .. } => Some(erro),
-            ErroDeCarga::Formato { erro, .. } => Some(erro),
-            ErroDeCarga::IndiceIncoerente { .. } => None,
-        }
-    }
 }
