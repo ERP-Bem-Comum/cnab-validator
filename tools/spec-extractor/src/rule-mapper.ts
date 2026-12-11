@@ -586,30 +586,15 @@ function inferirCondicao(condicaoPropria: string, ctx: ContextoRegra): DslCondit
 /**
  * Condição que só se descreve como combinação de outras. Roda depois dos
  * arquétipos que já são combinações com nome próprio (`dominio`,
- * `numerico_branco`), que descrevem melhor os casos que cobrem.
+ * `numerico_branco`), que descrevem melhor os casos que cobrem — o que vale
+ * também para a disjunção: ela só aparece depois de `numerico_branco` e do
+ * `dominio` proibido, que também são disjunções.
  */
 function inferirComposta(condicao: string, ctx: ContextoRegra): DslCondition | null {
   return (
-    inferirDisjuncao(condicao, ctx) ??
+    inferirComposicao(condicao, ctx, "||", "disjuncao") ??
     inferirComposicao(condicao, ctx, "&&", "conjuncao")
   );
-}
-
-/** Classifica uma parte de uma composta: simples primeiro, composta se preciso. */
-function inferirParte(parte: string, ctx: ContextoRegra): DslCondition {
-  const contextoDaParte = { ...ctx, condicaoCompleta: parte };
-  const simples = inferirCondicaoSimples(parte, contextoDaParte);
-  if (simples.tipo !== "custom") return simples;
-  return inferirComposta(stripOuterParens(parte), contextoDaParte) ?? simples;
-}
-
-/**
- * Tenta reconhecer a condição como uma única disjunção de partes já modeladas.
- * Roda depois dos arquétipos que também são disjunções (`numerico_branco`,
- * `dominio` proibido), que descrevem melhor os casos que cobrem.
- */
-function inferirDisjuncao(condicao: string, ctx: ContextoRegra): DslCondition | null {
-  return inferirComposicao(condicao, ctx, "||", "disjuncao");
 }
 
 function inferirComposicao(
@@ -641,7 +626,7 @@ function inferirComposicao(
       continue;
     }
 
-    const isolada = inferirParte(partes[i], ctx);
+    const isolada = inferirCondicao(partes[i], { ...ctx, condicaoCompleta: partes[i] });
     if (isolada.tipo === "custom") return null;
     modeladas.push(isolada);
     i += 1;
